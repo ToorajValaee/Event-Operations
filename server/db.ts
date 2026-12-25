@@ -1,6 +1,7 @@
 import pg from 'pg';
 import fs from 'fs';
 import path from 'path';
+import { normalizePhone } from './validation.js';
 import type {
   User,
   EventItem,
@@ -24,6 +25,7 @@ interface LocalDataStore {
 class DatabaseService {
   private pool: pg.Pool | null = null;
   public isPostgresConnected = false;
+  public readonly ready: Promise<void>;
 
   // In-memory cache / local state
   private memoryUsers: Map<string, User> = new Map();
@@ -31,13 +33,12 @@ class DatabaseService {
   private memoryVendors: Map<string, VendorRegistration> = new Map();
   private memoryReviews: Map<string, VendorReview> = new Map();
   private memorySponsors: Map<string, SponsorItem> = new Map();
-  private memoryOtp: Map<string, { code: string; expiresAt: number }> = new Map();
 
   private localDataFilePath = path.join(process.cwd(), 'data', 'eventops_data.json');
 
   constructor() {
-    this.initLocalStore();
-    this.initPostgres();
+    if (!process.env.DATABASE_URL) this.initLocalStore();
+    this.ready = this.initPostgres();
   }
 
   // Load from local storage file if exists (no mock data inserted)
@@ -71,7 +72,7 @@ class DatabaseService {
         }
       }
     } catch (err) {
-      console.warn('⚠️ Could not load local data file:', (err as Error).message);
+      throw new Error('Could not load local data file', {cause:err});
     }
   }
 
@@ -94,9 +95,11 @@ class DatabaseService {
       if (!fs.existsSync(dataDir)) {
         fs.mkdirSync(dataDir, { recursive: true });
       }
-      fs.writeFileSync(this.localDataFilePath, JSON.stringify(store, null, 2), 'utf-8');
+      const temp = this.localDataFilePath + '.tmp';
+      fs.writeFileSync(temp, JSON.stringify(store, null, 2), {encoding:'utf-8', mode:0o600});
+      fs.renameSync(temp,this.localDataFilePath);
     } catch (err) {
-      console.warn('⚠️ Could not save to local data file:', (err as Error).message);
+      throw new Error('Could not save local data file', {cause:err});
     }
   }
 
@@ -104,7 +107,7 @@ class DatabaseService {
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) {
       console.log('ℹ️ DATABASE_URL not configured - running with persistent JSON data storage (NO mock data)');
-      this.ensureAdminPhones();
+      await this.ensureAdminPhones();
       return;
     }
 
@@ -114,8 +117,9 @@ class DatabaseService {
         connectionTimeoutMillis: 5000,
       });
 
+      this.pool.on('error', () => console.error('PostgreSQL idle connection error'));
       const client = await this.pool.connect();
-      this.isPostgresConnected = true;
+      try {
       console.log('✅ Connected to PostgreSQL database successfully');
 
       // Create production tables if not exist
@@ -221,24 +225,26 @@ class DatabaseService {
         ALTER TABLE vendor_registrations ADD COLUMN IF NOT EXISTS signed_at VARCHAR(100) DEFAULT '';
       `);
 
-      client.release();
+      } finally { client.release(); }
+      this.isPostgresConnected = true;
 
       // Ensure any admin phone numbers from environment are registered
       await this.ensureAdminPhones();
     } catch (err) {
-      console.warn('⚠️ PostgreSQL connection failed, operating with local JSON storage:', (err as Error).message);
       this.isPostgresConnected = false;
-      this.ensureAdminPhones();
+      await this.pool?.end().catch(()=>{});
+      throw new Error('PostgreSQL initialization failed', {cause:err});
     }
   }
 
   // Register configured admin phones from process.env.ADMIN_PHONES
   private async ensureAdminPhones() {
+    if ((await this.getAdminUsers()).length > 0) return;
     const raw = process.env.ADMIN_PHONES || '';
     const phones = raw
       .split(',')
-      .map((p) => p.trim())
-      .filter((p) => p.length > 5);
+      .map(normalizePhone)
+      .filter((p): p is string => p !== null);
 
     for (const phone of phones) {
       const existing = await this.getUserByPhone(phone);
@@ -256,6 +262,11 @@ class DatabaseService {
         await this.saveUser(existing);
       }
     }
+  }
+
+  public async checkHealth() {
+    await this.ready;
+    if (this.pool) await this.pool.query('SELECT 1');
   }
 
   // ---------------------------------------------------------------------------
@@ -318,7 +329,7 @@ class DatabaseService {
       signedAt: row.signed_at || '',
       status: row.status || 'pending',
       adminNotes: row.admin_notes || '',
-      ratingAverage: Number(row.rating_average) || 5.0,
+      ratingAverage: Number(row.rating_count) > 0 ? Number(row.rating_average) : 0,
       ratingCount: Number(row.rating_count) || 0,
       createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
       updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : new Date().toISOString(),
@@ -359,9 +370,9 @@ class DatabaseService {
            FROM users WHERE phone = $1 LIMIT 1`,
           [cleanPhone]
         );
-        if (res.rows.length > 0) return res.rows[0];
+        return res.rows[0] || null;
       } catch (e) {
-        console.error('Postgres error in getUserByPhone:', (e as Error).message);
+        throw e;
       }
     }
     return this.memoryUsers.get(cleanPhone) || null;
@@ -375,48 +386,46 @@ class DatabaseService {
            FROM users WHERE id = $1 LIMIT 1`,
           [id]
         );
-        if (res.rows.length > 0) return res.rows[0];
+        return res.rows[0] || null;
       } catch (e) {
-        console.error('Postgres error in getUserById:', (e as Error).message);
+        throw e;
       }
     }
     return this.memoryUsers.get(id) || null;
   }
 
   public async saveUser(user: User): Promise<User> {
-    this.memoryUsers.set(user.id, user);
-    this.memoryUsers.set(user.phone, user);
-    this.saveToLocalStore();
 
     if (this.isPostgresConnected && this.pool) {
       try {
-        await this.pool.query(
+        const result = await this.pool.query(
           `INSERT INTO users (id, phone, full_name, role, created_at)
            VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (phone) DO UPDATE SET full_name = EXCLUDED.full_name, role = EXCLUDED.role`,
+           ON CONFLICT (phone) DO UPDATE SET full_name = EXCLUDED.full_name, role = EXCLUDED.role RETURNING id, phone, full_name AS "fullName", role, created_at AS "createdAt"`,
           [user.id, user.phone, user.fullName, user.role, user.createdAt]
         );
+        return result.rows[0];
       } catch (e) {
-        console.error('Postgres error in saveUser:', (e as Error).message);
+        throw e;
       }
     }
+
+    this.memoryUsers.set(user.id, user);
+    this.memoryUsers.set(user.phone, user);
+    this.saveToLocalStore();
 
     return user;
   }
 
   public async getAdminPhones(): Promise<string[]> {
-    const envPhones = (process.env.ADMIN_PHONES || '')
-      .split(',')
-      .map((p) => p.trim())
-      .filter(Boolean);
 
     if (this.isPostgresConnected && this.pool) {
       try {
         const res = await this.pool.query('SELECT phone FROM users WHERE role = $1', ['admin']);
         const dbPhones = res.rows.map((r: { phone: string }) => r.phone).filter(Boolean);
-        return Array.from(new Set([...dbPhones, ...envPhones]));
+        return Array.from(new Set(dbPhones));
       } catch (e) {
-        console.error('Postgres error in getAdminPhones:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -425,7 +434,7 @@ class DatabaseService {
       .map((u) => u.phone)
       .filter(Boolean);
 
-    return Array.from(new Set([...memoryPhones, ...envPhones]));
+    return Array.from(new Set(memoryPhones));
   }
 
   public async getAdminUsers(): Promise<User[]> {
@@ -435,9 +444,9 @@ class DatabaseService {
           'SELECT id, phone, full_name as "fullName", role, created_at as "createdAt" FROM users WHERE role = $1 ORDER BY created_at ASC',
           ['admin']
         );
-        if (res.rows.length > 0) return res.rows;
+        return res.rows;
       } catch (e) {
-        console.error('Postgres error in getAdminUsers:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -453,9 +462,10 @@ class DatabaseService {
   public async deleteUser(id: string): Promise<boolean> {
     if (this.isPostgresConnected && this.pool) {
       try {
-        await this.pool.query('DELETE FROM users WHERE id = $1', [id]);
+        const result = await this.pool.query('DELETE FROM users WHERE id = $1', [id]);
+        return Boolean(result.rowCount);
       } catch (e) {
-        console.error('Postgres error in deleteUser:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -486,7 +496,7 @@ class DatabaseService {
         `);
         return res.rows.map((row: any) => this.mapEventRow(row));
       } catch (e) {
-        console.error('Postgres error in getEvents:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -521,7 +531,7 @@ class DatabaseService {
         }
         return null;
       } catch (e) {
-        console.error('Postgres error in getEventById:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -537,8 +547,6 @@ class DatabaseService {
   }
 
   public async saveEvent(event: EventItem): Promise<EventItem> {
-    this.memoryEvents.set(event.id, event);
-    this.saveToLocalStore();
 
     if (this.isPostgresConnected && this.pool) {
       try {
@@ -585,10 +593,14 @@ class DatabaseService {
             event.createdAt || new Date().toISOString(),
           ]
         );
+        return event;
       } catch (e) {
-        console.error('Postgres error in saveEvent:', (e as Error).message);
+        throw e;
       }
     }
+
+    this.memoryEvents.set(event.id, event);
+    this.saveToLocalStore();
 
     return event;
   }
@@ -603,8 +615,6 @@ class DatabaseService {
       id,
     };
 
-    this.memoryEvents.set(id, merged);
-    this.saveToLocalStore();
 
     if (this.isPostgresConnected && this.pool) {
       try {
@@ -645,10 +655,14 @@ class DatabaseService {
             id,
           ]
         );
+        return merged;
       } catch (e) {
-        console.error('Postgres error in updateEvent:', (e as Error).message);
+        throw e;
       }
     }
+
+    this.memoryEvents.set(id, merged);
+    this.saveToLocalStore();
 
     return merged;
   }
@@ -656,12 +670,26 @@ class DatabaseService {
   public async deleteEvent(id: string): Promise<boolean> {
     if (this.isPostgresConnected && this.pool) {
       try {
-        await this.pool.query('DELETE FROM events WHERE id = $1', [id]);
+        const client = await this.pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('DELETE FROM sponsors WHERE event_id = $1',[id]);
+          const result = await client.query('DELETE FROM events WHERE id = $1', [id]);
+          await client.query('COMMIT');
+          return Boolean(result.rowCount);
+        } catch(e) { await client.query('ROLLBACK'); throw e; } finally { client.release(); }
       } catch (e) {
-        console.error('Postgres error in deleteEvent:', (e as Error).message);
+        throw e;
       }
     }
     const result = this.memoryEvents.delete(id);
+    if (result) {
+      for (const [key,v] of this.memoryVendors) if (v.eventId===id) {
+        this.memoryVendors.delete(key);
+        for (const [reviewId,r] of this.memoryReviews) if (r.vendorRegistrationId===key) this.memoryReviews.delete(reviewId);
+      }
+      for (const [key,s] of this.memorySponsors) if (s.eventId===id) this.memorySponsors.delete(key);
+    }
     this.saveToLocalStore();
     return result;
   }
@@ -679,7 +707,7 @@ class DatabaseService {
         const res = await this.pool.query(query, params);
         return res.rows.map((row: any) => this.mapVendorRow(row));
       } catch (e) {
-        console.error('Postgres error in getVendors:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -691,6 +719,7 @@ class DatabaseService {
       ...v,
       hasLogo: Boolean(v.logoUrl && v.logoUrl.trim().length > 5),
       isContractSigned: Boolean(v.isContractSigned),
+      ratingAverage: v.ratingCount > 0 ? v.ratingAverage : 0,
     }));
   }
 
@@ -703,7 +732,7 @@ class DatabaseService {
         }
         return null;
       } catch (e) {
-        console.error('Postgres error in getVendorById:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -713,6 +742,7 @@ class DatabaseService {
       ...v,
       hasLogo: Boolean(v.logoUrl && v.logoUrl.trim().length > 5),
       isContractSigned: Boolean(v.isContractSigned),
+      ratingAverage: v.ratingCount > 0 ? v.ratingAverage : 0,
     };
   }
 
@@ -724,8 +754,6 @@ class DatabaseService {
       isContractSigned: Boolean(vendor.isContractSigned),
     };
 
-    this.memoryVendors.set(normalized.id, normalized);
-    this.saveToLocalStore();
 
     if (this.isPostgresConnected && this.pool) {
       try {
@@ -758,8 +786,6 @@ class DatabaseService {
             signed_at = EXCLUDED.signed_at,
             status = EXCLUDED.status,
             admin_notes = EXCLUDED.admin_notes,
-            rating_average = EXCLUDED.rating_average,
-            rating_count = EXCLUDED.rating_count,
             updated_at = NOW()`,
           [
             normalized.id,
@@ -783,16 +809,20 @@ class DatabaseService {
             normalized.signedAt || '',
             normalized.status || 'pending',
             normalized.adminNotes || '',
-            normalized.ratingAverage || 5.0,
+            normalized.ratingCount > 0 ? normalized.ratingAverage : 0,
             normalized.ratingCount || 0,
             normalized.createdAt || new Date().toISOString(),
             normalized.updatedAt || new Date().toISOString(),
           ]
         );
+        return normalized;
       } catch (e) {
-        console.error('Postgres error in saveVendor:', (e as Error).message);
+        throw e;
       }
     }
+
+    this.memoryVendors.set(normalized.id, normalized);
+    this.saveToLocalStore();
 
     return normalized;
   }
@@ -800,12 +830,14 @@ class DatabaseService {
   public async deleteVendor(id: string): Promise<boolean> {
     if (this.isPostgresConnected && this.pool) {
       try {
-        await this.pool.query('DELETE FROM vendor_registrations WHERE id = $1', [id]);
+        const result = await this.pool.query('DELETE FROM vendor_registrations WHERE id = $1', [id]);
+        return Boolean(result.rowCount);
       } catch (e) {
-        console.error('Postgres error in deleteVendor:', (e as Error).message);
+        throw e;
       }
     }
     const result = this.memoryVendors.delete(id);
+    if (result) for (const [key,r] of this.memoryReviews) if (r.vendorRegistrationId===id) this.memoryReviews.delete(key);
     this.saveToLocalStore();
     return result;
   }
@@ -832,7 +864,7 @@ class DatabaseService {
         const res = await this.pool.query(query, params);
         return res.rows.map((row: any) => this.mapSponsorRow(row));
       } catch (e) {
-        console.error('Postgres error in getSponsors:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -855,15 +887,13 @@ class DatabaseService {
         }
         return null;
       } catch (e) {
-        console.error('Postgres error in getSponsorById:', (e as Error).message);
+        throw e;
       }
     }
     return this.memorySponsors.get(id) || null;
   }
 
   public async saveSponsor(sponsor: SponsorItem): Promise<SponsorItem> {
-    this.memorySponsors.set(sponsor.id, sponsor);
-    this.saveToLocalStore();
 
     if (this.isPostgresConnected && this.pool) {
       try {
@@ -909,10 +939,14 @@ class DatabaseService {
             sponsor.updatedAt || new Date().toISOString(),
           ]
         );
+        return sponsor;
       } catch (e) {
-        console.error('Postgres error in saveSponsor:', (e as Error).message);
+        throw e;
       }
     }
+
+    this.memorySponsors.set(sponsor.id, sponsor);
+    this.saveToLocalStore();
 
     return sponsor;
   }
@@ -929,8 +963,6 @@ class DatabaseService {
     if (adminNotes !== undefined) s.adminNotes = adminNotes.trim();
     s.updatedAt = new Date().toISOString();
 
-    this.memorySponsors.set(id, s);
-    this.saveToLocalStore();
 
     if (this.isPostgresConnected && this.pool) {
       try {
@@ -938,10 +970,14 @@ class DatabaseService {
           `UPDATE sponsors SET status = $1, admin_notes = COALESCE($2, admin_notes), updated_at = NOW() WHERE id = $3`,
           [status, adminNotes !== undefined ? adminNotes.trim() : null, id]
         );
+        return s;
       } catch (e) {
-        console.error('Postgres error in updateSponsorStatus:', (e as Error).message);
+        throw e;
       }
     }
+
+    this.memorySponsors.set(id, s);
+    this.saveToLocalStore();
 
     return s;
   }
@@ -949,9 +985,10 @@ class DatabaseService {
   public async deleteSponsor(id: string): Promise<boolean> {
     if (this.isPostgresConnected && this.pool) {
       try {
-        await this.pool.query('DELETE FROM sponsors WHERE id = $1', [id]);
+        const result = await this.pool.query('DELETE FROM sponsors WHERE id = $1', [id]);
+        return Boolean(result.rowCount);
       } catch (e) {
-        console.error('Postgres error in deleteSponsor:', (e as Error).message);
+        throw e;
       }
     }
     const result = this.memorySponsors.delete(id);
@@ -979,7 +1016,7 @@ class DatabaseService {
           createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
         }));
       } catch (e) {
-        console.error('Postgres error in getReviews:', (e as Error).message);
+        throw e;
       }
     }
 
@@ -989,12 +1026,12 @@ class DatabaseService {
   }
 
   public async addReview(review: VendorReview): Promise<VendorReview> {
-    this.memoryReviews.set(review.id, review);
-    this.saveToLocalStore();
-
     if (this.isPostgresConnected && this.pool) {
+      const client = await this.pool.connect();
       try {
-        await this.pool.query(
+        await client.query('BEGIN');
+        await client.query('SELECT id FROM vendor_registrations WHERE id=$1 FOR UPDATE',[review.vendorRegistrationId]);
+        await client.query(
           `INSERT INTO reviews (id, vendor_registration_id, event_id, reviewer_name, stars, comment, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
           [
@@ -1009,7 +1046,7 @@ class DatabaseService {
         );
 
         // Recalculate average rating in PostgreSQL
-        const avgRes = await this.pool.query(
+        const avgRes = await client.query(
           `SELECT AVG(stars)::numeric(3,2) as avg_stars, COUNT(id)::int as count
            FROM reviews WHERE vendor_registration_id = $1`,
           [review.vendorRegistrationId]
@@ -1018,58 +1055,41 @@ class DatabaseService {
         if (avgRes.rows.length > 0) {
           const avg = parseFloat(avgRes.rows[0].avg_stars || '5.0');
           const count = parseInt(avgRes.rows[0].count || '0', 10);
-          await this.pool.query(
+          await client.query(
             `UPDATE vendor_registrations SET rating_average = $1, rating_count = $2 WHERE id = $3`,
             [avg, count, review.vendorRegistrationId]
           );
         }
+        await client.query('COMMIT');
+        return review;
       } catch (e) {
-        console.error('Postgres error in addReview:', (e as Error).message);
-      }
+        await client.query('ROLLBACK');
+        throw e;
+      } finally { client.release(); }
     }
 
-    // Update in memory as well
+    this.memoryReviews.set(review.id,review);
+    // Update local rating
     const vendorReviews = Array.from(this.memoryReviews.values()).filter(
       (r) => r.vendorRegistrationId === review.vendorRegistrationId
     );
     if (vendorReviews.length > 0) {
       const sum = vendorReviews.reduce((acc, curr) => acc + curr.stars, 0);
-      const avg = parseFloat((sum / vendorReviews.length).toFixed(1));
+      const avg = parseFloat((sum / vendorReviews.length).toFixed(2));
       const vendor = this.memoryVendors.get(review.vendorRegistrationId);
       if (vendor) {
         vendor.ratingAverage = avg;
         vendor.ratingCount = vendorReviews.length;
         this.memoryVendors.set(vendor.id, vendor);
-        this.saveToLocalStore();
+
       }
     }
 
+    this.saveToLocalStore();
     return review;
   }
 
-  // ---------------------------------------------------------------------------
-  // OTP AUTHENTICATION CACHE
-  // ---------------------------------------------------------------------------
-  public setOtp(phone: string, code: string, ttlMs = 180000) {
-    this.memoryOtp.set(phone, {
-      code,
-      expiresAt: Date.now() + ttlMs,
-    });
-  }
 
-  public getOtp(phone: string): string | null {
-    const item = this.memoryOtp.get(phone);
-    if (!item) return null;
-    if (Date.now() > item.expiresAt) {
-      this.memoryOtp.delete(phone);
-      return null;
-    }
-    return item.code;
-  }
-
-  public clearOtp(phone: string) {
-    this.memoryOtp.delete(phone);
-  }
 }
 
 export const db = new DatabaseService();

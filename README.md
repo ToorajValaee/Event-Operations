@@ -9,7 +9,7 @@
 ### ۱. کاتالوگ رویداد و تقویم شمسی
 - نمایش تقویم شمسی رویدادها با قابلیت فیلتر بر اساس دسته‌بندی و وضعیت برگزاری.
 - شمارش معکوس اختصاصی تا آغاز یا پایان هر رویداد.
-- نقشه استقرار غرفه‌ها و راهنمای سالن‌های برگزاری.
+- نمایش سالن‌ها، شماره و موقعیت تخصیص‌یافته غرفه‌ها.
 
 ### ۲. پنل اختصاصی غرفه‌داران (Vendor Portal)
 - **پروفایل و هویت برند**: ثبت مشخصات تجاری، صنف تخصصی، وب‌سایت، معرفی شرکت و مدیریت لوگوی برند.
@@ -27,7 +27,7 @@
 - **شاخص‌های بصری**: ستون‌های بررسی وضعیت آپلود لوگوی برند و امضای تعهدنامه رسمی.
 
 ### ۴. سیستم رتبه‌بندی و ارزیابی غرفه‌ها
-- نظرسنجی و ثبت امتیاز بازدیدکنندگان با تفکیک معیارهای طراحی غرفه، پاسخگویی پرسنل و کیفیت محصولات.
+- ثبت نظر و امتیاز کلی یک تا پنج ستاره برای غرفه‌های تأییدشده.
 - محاسبه میانگین امتیاز و نمایش ستاره‌های کیفی در کاتالوگ عمومی.
 
 ---
@@ -39,21 +39,21 @@
 - **پایگاه‌داده و زیرساخت**: PostgreSQL (پشتیبانی از کانتینر Docker و پایگاه داده ریموت)، Redis جهت کشینگ
 - **ذخیره‌سازی فایل**: سازگار با S3 / MinIO Object Storage
 - **پیامک و OTP**: احراز هویت پیامکی از طریق سرویس SMS.ir (با قابلیت شبیه‌سازی در محیط آزمایشی)
-- **هوش مصنوعی**: پشتیبانی از Google Gemini API برای گزارش‌ها و تحلیل‌های مدیریتی
+- **توسعه آینده**: گزارش‌های تحلیلی و هوش مصنوعی جزو امکانات عملیاتی فعلی نیستند.
 
 ---
 
 ## 🚀 راهنمای نصب و راه‌اندازی (Getting Started)
 
 ### پیش‌نیازها
-- **Node.js** نسخه ۱۸ یا بالاتر
-- **npm** یا **bun** / **yarn**
+- **Node.js** نسخه ۲۲ یا بالاتر
+- **npm** (lockfile: package-lock.json)
 - اختیاری: **Docker** و **Docker Compose** (جهت راه‌اندازی سریع پایگاه داده و MinIO)
 
 ### ۱. کلون مخزن (Clone the repository)
 ```bash
-git clone https://github.com/your-username/your-repo-name.git
-cd your-repo-name
+git clone https://github.com/ToorajValaee/Event-Operations.git
+cd Event-Operations
 ```
 
 ### ۲. نصب وابستگی‌ها (Install Dependencies)
@@ -100,12 +100,21 @@ docker-compose up -d
 ---
 
 ## 📄 مالکیت معنوی و لایسنس (License & Commercial Rights)
-این پروژه نرم‌افزاری کاملاً اختصاصی (Proprietary) است و کلیه حقوق مادی، معنوی و توسعه تجاری آن برای **تورج والایی (Tooraj Valaee)** محفوظ می‌باشد (**All Rights Reserved**).
+این پروژه نرم‌افزاری کاملاً اختصاصی (Proprietary) است و کلیه حقوق مادی، معنوی و توسعه تجاری آن برای **تورج ولائی (Tooraj Valaee)** محفوظ می‌باشد (**All Rights Reserved**).
 
-- هرگونه کپی‌برداری، بازتوزیع، تغییر، استقرار تجاری یا فروش بدون اجازه کتبی و خرید لایسنس تجاری از صاحب اثر **غیرمجاز و ممنوع** است.
+- این اطلاعیه برای نسخه فعلی و نسخه‌های اختصاصی بعدی است؛ مجوزهای نسخه‌های قبلی و مجوزهای اجزای شخص ثالث به قوت خود باقی می‌مانند. استفاده از نسخه فعلی تابع مجوز کتبی جداگانه است.
 - جهت دریافت لایسنس تجاری، مشاوره، استقرار سازمانی یا همکاری تجاری:
-  - **صاحب اثر**: تورج والایی (Tooraj Valaee)
+  - **صاحب اثر**: تورج ولائی (Tooraj Valaee)
   - **ایمیل تماس**: `Tooraj.Valaee@gmail.com`
   - مشاهده جزئیات متن لایسنس در فایل [LICENSE](LICENSE).
 
-Security configuration: set JWT_SECRET to a cryptographically random value (at least 32 bytes) and ADMIN_SECRET_KEY to a unique password. Production requires JWT_SECRET; admin password login is disabled when ADMIN_SECRET_KEY is empty. Persist /app/data for fallback uploads. Authentication throttling and registration serialization are process-local; use a single application instance until shared rate limits and database capacity transactions are implemented.
+### Security and operational setup
+
+- Set `JWT_SECRET` to a cryptographically random value (at least 32 bytes). Set a unique `ADMIN_SECRET_KEY` only if direct administrator login is required.
+- Configure a working SMS.ir API key and OTP template for production. Failed sends never issue a usable OTP or expose test codes in production.
+- `ADMIN_PHONES` seeds administrators only when no administrator exists. Manage subsequent permissions from the administrator panel.
+- PostgreSQL is authoritative when `DATABASE_URL` is configured; startup and database errors do not silently switch to JSON. Explicit local JSON mode is for single-instance development or deployments without a database.
+- Persist and back up `/app/data` (including private documents and local uploads).
+- New vendor documents require owner or administrator authentication. Existing documents that were previously uploaded directly to a public MinIO bucket or public file URL need a separate migration and storage-access review.
+- Keep a single app instance until shared/distributed rate limiting and transactional capacity enforcement are implemented. Configure `TRUST_PROXY_HOPS=1` only when exactly one trusted reverse proxy is the sole path to the application; otherwise leave unset.
+- Run `npm run lint`, `npm test` and `npm run build` before publishing.

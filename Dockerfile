@@ -10,7 +10,7 @@ RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 # Copy source code
 COPY . .
 
-# Build Vite frontend and bundle server.ts to dist/server.cjs
+# Build Vite frontend and bundle server.ts to server-dist/server.cjs
 RUN npm run build
 
 # Production Runner
@@ -28,6 +28,7 @@ COPY package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/server-dist ./server-dist
 COPY --from=builder /app/public ./public
 
 # Expose app port
@@ -36,4 +37,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD curl -f http://localhost:3000/api/health || exit 1
 
-CMD ["node", "dist/server.cjs"]
+CMD ["node", "server-dist/server.cjs"]

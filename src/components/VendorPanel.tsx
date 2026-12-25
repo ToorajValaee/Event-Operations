@@ -1,4 +1,4 @@
-import { apiFetch as fetch } from '../api';
+import { apiFetch as fetch, downloadDocument } from '../api';
 import React, { useState, useEffect } from 'react';
 import { EventItem, VendorRegistration, User, BoothType } from '../types';
 import { formatShamsiLong, toPersianDigits } from '../utils/shamsi';
@@ -79,7 +79,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
   const [selectedLocation, setSelectedLocation] = useState<string>('');
   const [boothType, setBoothType] = useState<BoothType>('standard');
   const [facilities, setFacilities] = useState<string[]>([]);
-  const [isAgreedAndSigned, setIsAgreedAndSigned] = useState(true);
+  const [isAgreedAndSigned, setIsAgreedAndSigned] = useState(false);
   const [signatoryName, setSignatoryName] = useState(currentUser?.fullName || '');
   const [submittingReg, setSubmittingReg] = useState(false);
   const [regError, setRegError] = useState('');
@@ -109,6 +109,10 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
       }
     }
   }, [latestReg]);
+
+  useEffect(() => {
+    if (showNewRequestModal) { setIsAgreedAndSigned(false); setSignatoryName(currentUser?.fullName || ''); }
+  }, [showNewRequestModal, selectedEventId]);
 
   // Target event for registration
   const targetEvent = events.find((e) => e.id === selectedEventId) || events[0];
@@ -171,6 +175,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             filename: file.name,
+            purpose: type === 'logo' ? 'image' : 'document',
             dataUrl: base64Data,
             mimeType: file.type || (type === 'logo' ? 'image/png' : 'application/pdf'),
           }),
@@ -193,6 +198,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
         setUploadingDoc(false);
       }
     };
+    reader.onerror = () => { setUploadingLogo(false); setUploadingDoc(false); alert('خطا در خواندن فایل'); };
     reader.readAsDataURL(file);
   };
 
@@ -212,8 +218,8 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
 
       if (userRegistrations.length > 0) {
         await Promise.all(
-          userRegistrations.map((reg) =>
-            fetch(`/api/vendors/${reg.id}`, {
+          userRegistrations.map(async (reg) => {
+            const response = await fetch(`/api/vendors/${reg.id}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -226,12 +232,13 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                 hasLogo: hasRealLogo,
                 documents: brandDocs,
               }),
-            })
-          )
+            });
+            if (!response.ok) { const data=await response.json(); throw new Error(data.error || 'خطا در ذخیره اطلاعات برند'); }
+          })
         );
       }
 
-      setBrandSaveSuccess('مشخصات و لوگوی برند با موفقیت ذخیره شد.');
+      setBrandSaveSuccess(userRegistrations.length ? 'مشخصات و لوگوی برند با موفقیت ذخیره شد.' : 'اطلاعات هنگام ثبت اولین درخواست غرفه ذخیره خواهد شد.');
       onRegistrationSuccess();
       setTimeout(() => setBrandSaveSuccess(''), 4000);
     } catch (err) {
@@ -292,7 +299,6 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
           requestedFacilities: facilities,
           isContractSigned: isSigned,
           signedBy: isSigned ? signatoryName.trim() : '',
-          signedAt: isSigned ? new Date().toLocaleDateString('fa-IR') : '',
         }),
       });
 
@@ -328,7 +334,6 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
         body: JSON.stringify({
           isContractSigned: true,
           signedBy: signNameInput.trim(),
-          signedAt: new Date().toLocaleDateString('fa-IR'),
         }),
       });
 
@@ -605,7 +610,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                       <div className="text-[11px] text-emerald-800 flex items-center gap-1.5 pt-0.5">
                         <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                         <span>
-                          امضا شده توسط: <strong>{reg.signedBy || reg.brandName}</strong> ({reg.signedAt || 'ثبت رویداد'})
+                          امضا شده توسط: <strong>{reg.signedBy || reg.brandName}</strong> ({reg.signedAt && !Number.isNaN(Date.parse(reg.signedAt)) ? new Date(reg.signedAt).toLocaleDateString('fa-IR') : reg.signedAt || 'ثبت رویداد'})
                         </span>
                       </div>
                     ) : (
@@ -897,14 +902,13 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <a
-                            href={doc.url}
-                            target="_blank"
-                            rel="noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => downloadDocument(doc.url,doc.name)}
                             className="text-neutral-700 font-medium text-[11px] underline"
                           >
-                            مشاهده
-                          </a>
+                            دریافت
+                          </button>
                           <button
                             type="button"
                             onClick={() => setBrandDocs(brandDocs.filter((_, i) => i !== idx))}

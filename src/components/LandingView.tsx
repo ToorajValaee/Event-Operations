@@ -102,6 +102,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
         }),
       });
 
+      if (!res.ok) { const data=await res.json(); throw new Error(data.error || 'خطا در ثبت نظر'); }
       if (res.ok) {
         setReviewSuccess(true);
         onRefreshData();
@@ -113,7 +114,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
         }, 1200);
       }
     } catch (err) {
-      console.error('Error submitting review:', err);
+      alert((err as Error).message);
     } finally {
       setSubmittingReview(false);
     }
@@ -637,7 +638,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                               {vendor.brandName}
                             </h5>
                             <span className="font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 text-neutral-800">
-                              {vendor.assignedBooth || 'در حال جانمایی'}
+                              {vendor.assignedBoothNumber || 'در حال جانمایی'}
                             </span>
                           </div>
                           <p className="text-[11px] text-neutral-500 mt-0.5 truncate">
@@ -650,10 +651,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                         <div className="flex items-center gap-1 text-amber-500">
                           <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                           <span className="font-bold text-[11px] text-neutral-700">
-                            {vendor.averageRating > 0 ? toPersianDigits(vendor.averageRating.toFixed(1)) : 'جدید'}
+                            {vendor.ratingAverage > 0 ? toPersianDigits(vendor.ratingAverage.toFixed(1)) : 'جدید'}
                           </span>
                           <span className="text-[10px] text-neutral-400">
-                            ({toPersianDigits(vendor.reviewCount || 0)})
+                            ({toPersianDigits(vendor.ratingCount || 0)})
                           </span>
                         </div>
 
@@ -698,7 +699,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <h4 className="font-bold text-xs text-neutral-900">
                   امتیازدهی به {reviewingVendor.brandName}
                 </h4>
-                <p className="text-[11px] text-neutral-500">غرفه {reviewingVendor.assignedBooth || '-'}</p>
+                <p className="text-[11px] text-neutral-500">غرفه {reviewingVendor.assignedBoothNumber || '-'}</p>
               </div>
               <button
                 onClick={() => setReviewingVendor(null)}

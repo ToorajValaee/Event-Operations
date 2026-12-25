@@ -5,7 +5,7 @@ Production is a single Node.js / Express + React/Vite image. Existing VPS contai
 ## Architecture
 
 1. On GitHub, manually run **Actions → Manual Build and Publish** from `main`.
-2. GitHub-hosted `ubuntu-latest` checks out the code, runs `npm ci` and `npm run lint`, builds the Docker image, and publishes **two tags** pointing to the same build:
+2. GitHub-hosted `ubuntu-latest` checks out the code, runs `npm ci`, `npm run lint` and `npm test`, builds the Docker image, and publishes **two tags** pointing to the same build:
    - `ghcr.io/toorajvalaee/event-operations:latest` (moves on the next successful publication)
    - `ghcr.io/toorajvalaee/event-operations:<full Git SHA>` (specific version; don't overwrite these tags)
 3. GitHub **does not access the VPS**, and there are **no self-hosted Actions runners or deploy/rollback jobs**.
@@ -98,4 +98,15 @@ After any successful deployment verify `docker ps`, application logs, `https://t
 - Deployment is **manual on the VPS**; `deploy` can access Docker and therefore has root-equivalent privileges. Secure its SSH credentials and GHCR read token.
 - Only publish `:latest` from trusted `main`. Protect `main` and the workflow files; a compromised publishing workflow or image would affect the next manual release.
 - New Compose attaches only to existing `traefik-public`. Consider adding a private shared back-end network for app-to-PostgreSQL/Redis/MinIO access later. Do not publicly expose service ports.
-- Pin GitHub marketplace actions to immutable SHAs for higher assurance. Currently the build checks types; add automated tests when available.
+- Pin GitHub marketplace actions to immutable SHAs for higher assurance. The build runs type checking and API security regression tests. Verify database, Redis, object storage and SMS connectivity in staging before production deployment.
+
+
+## Upgrade notes for the security hardening release
+
+- Back up PostgreSQL and the persistent application data volume before deployment. Review previous deployments for any writes that may have fallen back to JSON when the configured database failed; reconcile them manually rather than automatically importing shadow data.
+- Confirm `DATABASE_URL` is correct: the service will fail startup rather than silently switch to a different database. A database outage makes the health check fail.
+- Set a strong `JWT_SECRET` (32 bytes minimum) and working SMS.ir credentials. Do not copy test OTP configuration to production.
+- Verify that `./data:/app/data` persists. New private vendor documents are stored in `data/private-uploads` and are available through authenticated download only. Previously stored directly public document links require a separate migration and bucket access-policy review. Do not make a public bucket private without checking older image URLs.
+- If Traefik is the only proxy and the app port is not otherwise reachable, set `TRUST_PROXY_HOPS=1` for correct per-client throttling.
+- Admins created through `ADMIN_PHONES` are now bootstrap-only (when there are no admins). Provision and revoke subsequent administrator roles from the panel. Require affected users to log in again after role changes.
+- The backend artifact is built into `server-dist`, separate from the public web root. Rebuild the Docker image before deployment.
