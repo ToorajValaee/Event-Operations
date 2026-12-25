@@ -1,0 +1,203 @@
+import {test,expect,type Page} from '@playwright/test';
+
+const adminPhone='09120000111',vendorPhone='09120000222',secret='browser-fixture-admin-key';
+async function loginAdmin(page:Page){
+  await page.getByRole('button',{name:'ورود مدیریت',exact:true}).click();
+  await page.getByPlaceholder('09120000000').fill(adminPhone);
+  await page.getByPlaceholder('••••••••••••').fill(secret);
+  await page.getByRole('button',{name:'ورود مستقیم با کلید مدیریت'}).click();
+  await expect(page.getByRole('heading',{name:'اپلیکیشن مدیریت رویدادها'})).toBeVisible();
+}
+async function loginVendor(page:Page){
+  await page.getByRole('button',{name:'ورود / ثبت‌نام با شماره موبایل'}).click();
+  // Persian numerals are accepted on a Persian keyboard.
+  await page.getByPlaceholder('09123456789').fill('۰۹۱۲۰۰۰۰۲۲۲');
+  const sent=page.waitForResponse(r=>r.url().endsWith('/api/auth/send-otp') && r.request().method()==='POST');
+  await page.getByRole('button',{name:'دریافت کد تایید پیامکی'}).click();
+  const response=await sent;expect(response.ok()).toBeTruthy();
+  const {devCode}=await response.json();
+  await page.getByPlaceholder('• • • • •').fill(devCode);
+  await page.getByRole('button',{name:'ورود به سامانه',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'رزرو غرفه در رویداد'})).toBeVisible();
+}
+async function logout(page:Page){
+  await page.getByTitle('خروج از حساب').click();
+  await expect(page.getByRole('heading',{name:'تقویم رویدادها و نمایشگاه‌ها'})).toBeVisible();
+}
+
+test('admin → event → exhibitor OTP → registration → review/revision → contract → public catalog and sponsor',async({page,request,browser})=>{
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  // Keep the test deterministic: all application API calls still go to the fixture server.
+  await page.route('https://**',route=>route.abort());
+  await page.goto('/');
+  await loginAdmin(page);
+  await page.getByRole('button',{name:'رویداد جدید',exact:true}).first().click();
+  await page.getByPlaceholder('مثال: نمایشگاه تخصصی فناوری و هوش مصنوعی').fill('نمایشگاه گردش کار');
+  await page.getByPlaceholder('تهران، مرکز همایش‌های برج میلاد').fill('تهران');
+  await page.getByPlaceholder('1403/10/15').fill('1500/01/01');
+  await page.getByRole('button',{name:'ثبت و انتشار رویداد'}).click();
+  await expect(page.getByRole('button',{name:'ثبت و انتشار رویداد'})).toBeHidden();
+  const events=await (await request.get('/api/events')).json();
+  const event=events.find((ev:any)=>ev.title==='نمایشگاه گردش کار');
+  expect(event).toBeTruthy();
+  await logout(page);
+  await page.getByTitle('ثبت درخواست غرفه در این رویداد').click();
+  await loginVendor(page);
+  await expect(page.locator('select').first()).toHaveValue(event.id);
+  await page.getByPlaceholder('نام تجاری غرفه').fill('برند آزمون');
+  await page.getByPlaceholder('https://instagram.com/your_brand یا https://yourbrand.com').fill('example.org');
+  await page.getByRole('button',{name:'ارسال نهایی درخواست غرفه'}).click();
+  await expect(page.getByRole('heading',{name:'رزرو غرفه در رویداد'})).toBeHidden();
+  await expect(page.getByText('در حال بررسی',{exact:true})).toBeVisible();
+
+  await page.getByRole('button',{name:'مشاهده و امضای الکترونیک قرارداد'}).click();
+  await expect(page.getByText(event.contractTemplateText,{exact:false}).last()).toBeVisible();
+  await page.getByRole('checkbox').check();
+  await page.getByPlaceholder('مثال: علی رضایی (مدیرعامل)').fill('نماینده آزمون');
+  await page.getByRole('button',{name:'تایید نهایی و امضای الکترونیکی قرارداد'}).click();
+  await expect(page.getByText('امضا شده',{exact:true})).toBeVisible();
+  const vendorToken=await page.evaluate(()=>localStorage.getItem('event_ops_token'));
+  const vendors=await (await request.get('/api/vendors',{headers:{Authorization:'Bearer '+vendorToken}})).json();
+  expect(vendors[0].signedContractText).toContain(event.contractTemplateText);
+  await logout(page);
+  await loginAdmin(page);
+  await page.getByText('برند آزمون',{exact:true}).first().click();
+  await page.getByRole('button',{name:'اصلاح مدارک',exact:true}).click();
+  await expect(page.getByRole('button',{name:'اصلاح مدارک',exact:true})).toBeHidden();
+  await logout(page);
+  // Restore the existing vendor session (OTP login already exercised above).
+  await page.evaluate(({token})=>{localStorage.setItem('event_ops_token',token!);localStorage.setItem('event_ops_tab','vendor');},{token:vendorToken});
+  await page.reload();
+  await expect(page.getByRole('button',{name:'ارسال مجدد برای بررسی'})).toBeVisible();
+  await page.getByRole('button',{name:'ویرایش مدارک و پروفایل'}).click();
+  await page.getByPlaceholder('مثال: شرکت داده‌ورزی رایان').fill('برند اصلاح‌شده');
+  await page.getByRole('button',{name:'ذخیره و به‌روزرسانی مشخصات برند'}).click();
+  await expect(page.getByText('مشخصات و لوگوی برند با موفقیت ذخیره شد.')).toBeVisible();
+  await page.getByRole('button',{name:/غرفه‌های من/}).first().click();
+  await page.getByRole('button',{name:'ارسال مجدد برای بررسی'}).click();
+  await expect(page.getByText('در حال بررسی',{exact:true})).toBeVisible();
+  await logout(page);
+  await loginAdmin(page);
+  await page.getByText('برند اصلاح‌شده',{exact:true}).first().click();
+  await page.getByPlaceholder('مثال: A-12 (سالن خلیج فارس)').fill('A-12');
+  await page.getByRole('button',{name:'تایید نهایی',exact:true}).click();
+  await expect(page.getByRole('button',{name:'تایید نهایی',exact:true})).toBeHidden();
+  await logout(page);
+  await page.getByRole('button',{name:'غرفه‌ها و نظرات'}).click();
+  await expect(page.getByText('برند اصلاح‌شده',{exact:true})).toBeVisible();
+  await expect(page.getByText('A-12',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'ثبت نظر و امتیاز'}).click();
+  await page.getByRole('button',{name:'ثبت امتیاز',exact:true}).click();
+  await expect(page.getByText('با تشکر، نظر شما ثبت شد.')).toBeVisible();
+  await page.getByRole('button',{name:'بستن نظر'}).click();
+  await page.getByRole('button',{name:'بستن',exact:true}).click();
+  await page.getByTitle('مشاهده کاتالوگ غرفه‌داران').click();
+  await expect(page.locator('#printable-catalog')).toContainText('برند اصلاح‌شده');
+  const download=page.waitForEvent('download');
+  await page.getByRole('button',{name:'دانلود JSON'}).click();
+  expect((await download).suggestedFilename()).toContain('catalog-');
+  await page.reload();
+  // Sponsor submission and reopening should result in a fresh form.
+  await page.getByRole('button',{name:'حامیان رویداد'}).click();
+  await page.getByPlaceholder('مثال: دیجی‌کالا، اسنپ، بادجه و...').fill('حامی آزمایشی');
+  await page.getByPlaceholder('مثال: مهندس علی حسینی').fill('رابط آزمون');
+  await page.getByPlaceholder('09121234567').fill('09120000333');
+  await page.getByRole('button',{name:'ارسال نهایی درخواست اسپانسری'}).click();
+  await expect(page.getByText('درخواست اسپانسری با موفقیت ثبت شد')).toBeVisible();
+  await page.getByRole('button',{name:'بستن پنجره'}).click();
+  await page.getByRole('button',{name:'حامیان رویداد'}).click();
+  await expect(page.getByPlaceholder('مثال: دیجی‌کالا، اسنپ، بادجه و...')).toHaveValue('');
+  await page.getByRole('button',{name:'انصراف',exact:true}).click();
+  await loginAdmin(page);
+  await page.getByRole('button',{name:/حامیان و اسپانسرها/}).click();
+  await expect(page.getByRole('heading',{name:'حامی آزمایشی',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'تایید و انتشار'}).click();
+  await expect(page.getByRole('button',{name:'تایید و انتشار'})).toBeHidden();
+  await logout(page);
+  await expect(page.getByText('حامی آزمایشی',{exact:true}).first()).toBeVisible();
+  await page.getByTitle('مشاهده کاتالوگ غرفه‌داران').click();
+  await expect(page.locator('#printable-catalog')).toContainText('حامی آزمایشی');
+  await page.reload();
+
+  expect(errors).toEqual([]);
+
+  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  await mobile.route('https://**',route=>route.abort());
+  await mobile.goto('/');
+  await expect(mobile.getByRole('heading',{name:'تقویم رویدادها و نمایشگاه‌ها'})).toBeVisible();
+  expect(await mobile.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await mobile.close();
+});
+
+test('mobile pre-registration profile, authenticated document upload/download, gallery management and administrator management',async({page,request,browser})=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  const admin=(await (await request.post('/api/auth/admin-login',{data:{phone:adminPhone,secretKey:secret}})).json());
+  const headers={Authorization:'Bearer '+admin.token};
+  const event=(await (await request.post('/api/events',{headers,data:{title:'نمایشگاه دوم',location:'تهران',shamsiStartDate:'1500/03/01',maxBooths:10}})).json()).event;
+  const mobile=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  mobile.on('pageerror',error=>errors.push(error.message));
+  await mobile.route('https://**',route=>route.abort());
+  const phone='09120000444';
+  const otp=await (await request.post('/api/auth/send-otp',{data:{phone}})).json();
+  const vendor=await (await request.post('/api/auth/verify-otp',{data:{phone,code:otp.devCode}})).json();
+  await mobile.goto('/');
+  await mobile.evaluate(token=>{localStorage.setItem('event_ops_token',token);localStorage.setItem('event_ops_tab','vendor');},vendor.token);
+  await mobile.reload();
+  await mobile.getByRole('button',{name:'پروفایل و هویت برند'}).click();
+  await mobile.getByPlaceholder('مثال: شرکت داده‌ورزی رایان').fill('پروفایل پیش از ثبت نام');
+  await mobile.getByPlaceholder('https://instagram.com/your_brand یا https://yourbrand.com').fill('https://example.net');
+  await mobile.locator('input[type=file][accept*=".pdf"]').setInputFiles({name:'license.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 fixture')});
+  await expect(mobile.getByText('license.pdf')).toBeVisible();
+  await mobile.getByRole('button',{name:'ذخیره و به‌روزرسانی مشخصات برند'}).click();
+  await expect(mobile.getByText('مشخصات و لوگوی برند با موفقیت ذخیره شد.')).toBeVisible();
+  const stored=(await (await request.get('/api/vendor-profile',{headers:{Authorization:'Bearer '+vendor.token}})).json()).profile;
+  expect(stored.brandName).toBe('پروفایل پیش از ثبت نام');
+  expect((await request.get(stored.documents[0].url)).status()).toBe(401);
+  expect((await request.get(stored.documents[0].url,{headers})).status()).toBe(200);
+  await mobile.reload();
+  await mobile.getByRole('button',{name:'پروفایل و هویت برند'}).click();
+  await expect(mobile.getByPlaceholder('مثال: شرکت داده‌ورزی رایان')).toHaveValue('پروفایل پیش از ثبت نام');
+  const downloading=mobile.waitForEvent('download');
+  await mobile.getByRole('button',{name:'دریافت',exact:true}).click();
+  expect((await downloading).suggestedFilename()).toBe('license.pdf');
+  expect(await mobile.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await mobile.close();
+
+  await page.route('https://**',route=>route.abort());
+  await page.goto('/');
+  await page.evaluate(token=>{localStorage.setItem('event_ops_token',token);localStorage.setItem('event_ops_tab','admin');},admin.token);
+  await page.reload();
+  await page.getByRole('button',{name:/رویدادها و گالری/}).click();
+  const eventCard=page.locator('div').filter({has:page.getByRole('heading',{name:event.title,exact:true})}).filter({has:page.getByRole('button',{name:/گالری \(/})}).last();
+  await eventCard.getByRole('button',{name:/گالری \(/}).click();
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR08AAAAASUVORK5CYII=','base64');
+  await page.locator('input[type=file][multiple]').setInputFiles([{name:'photo1.png',mimeType:'image/png',buffer:png},{name:'photo2.png',mimeType:'image/png',buffer:png}]);
+  await expect(page.getByRole('button',{name:'ذخیره گالری تصاویر'})).toBeEnabled();
+  await page.getByRole('button',{name:'ذخیره گالری تصاویر'}).click();
+  await expect(page.getByRole('button',{name:'ذخیره گالری تصاویر'})).toBeHidden();
+  const updated=await (await request.get('/api/events/'+event.id)).json();
+  expect(updated.gallery).toHaveLength(2);
+  await eventCard.getByRole('button',{name:'ویرایش کامل'}).click();
+  await page.getByRole('button',{name:/دستورالعمل و قرارداد/}).click();
+  await page.getByPlaceholder('تعهدنامه مشارکت رسمی و رعایت ضوابط غرفه‌داری...').fill('متن جدید تعهدنامه');
+  await page.getByRole('button',{name:'ذخیره تغییرات رویداد'}).click();
+  await expect(page.getByRole('button',{name:'ذخیره تغییرات رویداد'})).toBeHidden();
+  expect((await (await request.get('/api/events/'+event.id)).json()).contractTemplateText).toBe('متن جدید تعهدنامه');
+  await page.getByRole('button',{name:/مدیران و پیامک‌ها/}).first().click();
+  await page.getByPlaceholder('09123456789').fill('۰۹۱۲۰۰۰۰۵۵۵');
+  await page.getByPlaceholder('مثلاً: مهندس رضایی - دبیر اجرایی').fill('مدیر آزمون');
+  await page.getByRole('button',{name:'افزودن مدیر و فعال‌سازی پیامک‌ها'}).click();
+  await expect(page.getByText('مدیر آزمون',{exact:true})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByTitle('حذف دسترسی مدیریت').click();
+  await expect(page.getByText('مدیر آزمون',{exact:true})).toBeHidden();
+  await logout(page);
+  await page.getByTitle(/مشاهده .* تصویر در گالری رویداد/).click();
+  await page.getByRole('button',{name:'تصویر بعدی'}).click();
+  await expect(page.getByText('تصویر ۲ از ۲')).toBeVisible();
+  await page.getByRole('button',{name:'بستن گالری'}).click();
+  await page.getByTitle(/مشاهده .* تصویر در گالری رویداد/).click();
+  await expect(page.getByText('تصویر ۱ از ۲')).toBeVisible();
+  expect(errors).toEqual([]);
+});

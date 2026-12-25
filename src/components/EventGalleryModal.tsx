@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { EventItem } from '../types';
 import { toPersianDigits } from '../utils/shamsi';
 import { X, ChevronLeft, ChevronRight, Image as ImageIcon, Camera } from 'lucide-react';
@@ -16,9 +16,11 @@ export const EventGalleryModal: React.FC<EventGalleryModalProps> = ({
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
 
+  useEffect(()=>{setCurrentIndex(0);},[isOpen,event?.id]);
   if (!isOpen || !event) return null;
 
   const gallery = event.gallery && event.gallery.length > 0 ? event.gallery : [];
+  const index=Math.min(currentIndex,Math.max(0,gallery.length-1));
 
   const handleNext = () => {
     if (gallery.length === 0) return;
@@ -45,14 +47,14 @@ export const EventGalleryModal: React.FC<EventGalleryModalProps> = ({
               </h3>
               <p className="text-[11px] text-neutral-400">
                 {gallery.length > 0
-                  ? `تصویر ${toPersianDigits(currentIndex + 1)} از ${toPersianDigits(gallery.length)}`
+                  ? `تصویر ${toPersianDigits(index + 1)} از ${toPersianDigits(gallery.length)}`
                   : 'هیچ تصویری آپلود نشده است'}
               </p>
             </div>
           </div>
 
           <button
-            onClick={onClose}
+            aria-label="بستن گالری" onClick={onClose}
             className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -64,8 +66,8 @@ export const EventGalleryModal: React.FC<EventGalleryModalProps> = ({
           {gallery.length > 0 ? (
             <>
               <img
-                src={gallery[currentIndex]}
-                alt={`${event.title} - تصویر ${currentIndex + 1}`}
+                src={gallery[index]}
+                alt={`${event.title} - تصویر ${index + 1}`}
                 className="max-w-full max-h-[56vh] object-contain rounded-lg shadow-lg select-none"
                 referrerPolicy="no-referrer"
               />
@@ -107,7 +109,7 @@ export const EventGalleryModal: React.FC<EventGalleryModalProps> = ({
                 key={idx}
                 onClick={() => setCurrentIndex(idx)}
                 className={`relative w-14 h-14 rounded-lg overflow-hidden shrink-0 border-2 transition cursor-pointer ${
-                  currentIndex === idx
+                  index === idx
                     ? 'border-amber-500 scale-105 shadow-md'
                     : 'border-neutral-700 opacity-60 hover:opacity-100'
                 }`}

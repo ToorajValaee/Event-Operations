@@ -1,17 +1,19 @@
 import React from 'react';
-import { EventItem, VendorRegistration } from '../types';
+import { EventItem, VendorRegistration, SponsorItem } from '../types';
 import { formatShamsiLong, toPersianDigits } from '../utils/shamsi';
 import { Printer, Download, X, Award, Star, MapPin, Calendar } from 'lucide-react';
 
 interface EventCatalogModalProps {
   event: EventItem | null;
   vendors: VendorRegistration[];
+  sponsors: SponsorItem[];
   onClose: () => void;
 }
 
 export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
   event,
   vendors,
+  sponsors,
   onClose,
 }) => {
   if (!event) return null;
@@ -20,6 +22,8 @@ export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
   const approvedVendors = vendors.filter(
     (v) => v.eventId === event.id && v.status === 'approved'
   );
+
+  const approvedSponsors=sponsors.filter(s=>s.status==='approved' && (!s.eventId || s.eventId===event.id));
 
   const handlePrint = () => {
     window.print();
@@ -37,6 +41,7 @@ export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
       },
       exportedAt: new Date().toISOString(),
       vendorsCount: approvedVendors.length,
+      sponsors:approvedSponsors.map(s=>({brandName:s.brandName,tier:s.tier,website:s.website,logoUrl:s.logoUrl,eventId:s.eventId})),
       vendors: approvedVendors.map((v) => ({
         brandName: v.brandName,
         guildGroup: v.guildGroup,
@@ -60,7 +65,7 @@ export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-70 flex items-center justify-center bg-neutral-950/40 backdrop-blur-xs p-2 sm:p-6 overflow-y-auto print:p-0 print:static print:bg-white">
+    <div className="catalog-modal fixed inset-0 z-70 flex items-center justify-center bg-neutral-950/40 backdrop-blur-xs p-2 sm:p-6 overflow-y-auto print:p-0 print:static print:bg-white">
       <div className="w-full max-w-4xl bg-white rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[92vh] print:max-h-none print:shadow-none print:rounded-none border border-neutral-200">
         {/* Actions Bar (hidden in print) */}
         <div className="p-3.5 bg-white border-b border-neutral-200 flex items-center justify-between print:hidden shrink-0">
@@ -193,6 +198,7 @@ export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
             )}
           </div>
 
+          {approvedSponsors.length>0 && <section className="space-y-3 break-inside-avoid"><h2 className="text-sm font-bold">حامیان رسمی رویداد و سامانه</h2><div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{approvedSponsors.map(s=><div key={s.id} className="border rounded-lg p-2 flex items-center gap-2 break-inside-avoid">{s.logoUrl && <img src={s.logoUrl} alt={s.brandName} className="w-10 h-10 object-contain" referrerPolicy="no-referrer"/>}<div><p className="font-bold text-xs">{s.brandName}</p><p className="text-[11px] text-neutral-500">{s.eventId?'حامی رویداد':'حامی عمومی سامانه'}</p></div></div>)}</div></section>}
           {/* Catalog Footer */}
           <div className="pt-6 border-t border-neutral-200 text-center text-[11px] text-neutral-400">
             سامانه رویدادها • دبیرخانه اجرایی و راهبری رویدادها

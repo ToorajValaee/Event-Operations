@@ -7,6 +7,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { EventCatalogModal } from './components/EventCatalogModal';
 import { AuthModal } from './components/AuthModal';
 import { SponsorModal } from './components/SponsorModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { EventItem, VendorRegistration, User, UserRole, SponsorItem } from './types';
 import { toPersianDigits } from './utils/shamsi';
@@ -34,18 +35,10 @@ export default function App() {
     return 'landing';
   });
 
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    try {
-      const saved = localStorage.getItem('event_ops_user');
-      if (saved && localStorage.getItem('event_ops_token')) {
-        return JSON.parse(saved);
-      }
-    } catch {
-      // Ignore
-    }
-    return null;
-  });
-
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [verifyingSession,setVerifyingSession] = useState(true);
+  const [loadError,setLoadError] = useState('');
+  const [platformName,setPlatformName]=useState(import.meta.env.VITE_PLATFORM_NAME || 'طهرون ایونتس');
   const [events, setEvents] = useState<EventItem[]>([]);
   const [vendors, setVendors] = useState<VendorRegistration[]>([]);
   const [sponsors, setSponsors] = useState<SponsorItem[]>([]);
@@ -100,15 +93,19 @@ export default function App() {
         }
       } catch (err) {
         console.error('Session validation error:', err);
+        localStorage.removeItem('event_ops_token');localStorage.removeItem('event_ops_user');
       }
     };
 
-    verifySession();
+    verifySession().finally(()=>setVerifyingSession(false));
+    globalThis.fetch('/api/config').then(res=>res.ok?res.json():null).then(data=>{if(typeof data?.platformName==='string')setPlatformName(data.platformName);}).catch(()=>{});
   }, []);
 
   // Fetch Events and Vendors data from backend
   const fetchData = useCallback(async () => {
+    if (verifyingSession) return;
     const generation = ++fetchGeneration.current;
+    setLoadError('');
     try {
       const [eventsRes, vendorsRes, sponsorsRes] = await Promise.all([
         fetch('/api/events'),
@@ -116,32 +113,23 @@ export default function App() {
         fetch('/api/sponsors'),
       ]);
 
-      if (eventsRes.ok) {
-        const eventsData = await eventsRes.json();
-        if (generation !== fetchGeneration.current) return;
-        setEvents(Array.isArray(eventsData) ? eventsData : (eventsData.events || []));
-      }
-
-      if (vendorsRes.ok) {
-        const vendorsData = await vendorsRes.json();
-        if (generation !== fetchGeneration.current) return;
-        setVendors(Array.isArray(vendorsData) ? vendorsData : (vendorsData.vendors || []));
-      }
-
-      if (sponsorsRes && sponsorsRes.ok) {
-        const sponsorsData = await sponsorsRes.json();
-        if (generation !== fetchGeneration.current) return;
-        setSponsors(Array.isArray(sponsorsData) ? sponsorsData : (sponsorsData.sponsors || []));
-      }
+      if (![eventsRes,vendorsRes,sponsorsRes].every(res=>res.ok)) throw new Error('خطا در دریافت اطلاعات سامانه');
+      const [eventsData,vendorsData,sponsorsData] = await Promise.all([eventsRes.json(),vendorsRes.json(),sponsorsRes.json()]);
+      if (generation !== fetchGeneration.current) return;
+      if (![eventsData,vendorsData,sponsorsData].every(Array.isArray)) throw new Error('پاسخ نامعتبر از سرور');
+      setEvents(eventsData); setVendors(vendorsData); setSponsors(sponsorsData);
     } catch (err) {
-      console.error('Error fetching event data:', err);
+      if (generation===fetchGeneration.current) setLoadError('دریافت اطلاعات ناموفق بود. لطفاً دوباره تلاش کنید.');
     } finally {
       if (generation === fetchGeneration.current) setLoading(false);
     }
-  }, [currentUser]);
+  }, [currentUser,verifyingSession]);
 
   useEffect(() => {
     fetchData();
+    const refresh=()=>{void fetchData();};
+    window.addEventListener('online',refresh);
+    return ()=>window.removeEventListener('online',refresh);
   }, [fetchData]);
 
   // Tab switching with persistence
@@ -156,6 +144,8 @@ export default function App() {
 
   // Auth actions
   const handleLoginSuccess = (user: User, token?: string) => {
+    ++fetchGeneration.current;
+    setVendors([]); setSponsors([]); setLoading(true);
     setCurrentUser(user);
     try {
       localStorage.setItem('event_ops_user', JSON.stringify(user));
@@ -175,6 +165,8 @@ export default function App() {
     setVendors([]);
     setSponsors([]);
     setCurrentUser(null);
+    setSelectedEventIdPreset(undefined);
+    setActiveCatalogEvent(null);
     try {
       localStorage.removeItem('event_ops_user');
       localStorage.removeItem('event_ops_token');
@@ -185,14 +177,22 @@ export default function App() {
     handleSelectTab('landing');
   };
 
+  useEffect(()=>{
+    function expired(){handleLogout();setAuthRolePreset('vendor');setIsAuthOpen(true);}
+    function storageChanged(e: StorageEvent){if(e.key==='event_ops_token' && !e.newValue) window.location.reload();if(e.key==='event_ops_user' && e.newValue!==e.oldValue) window.location.reload();}
+    window.addEventListener('eventops-session-expired',expired);
+    window.addEventListener('storage',storageChanged);
+    return ()=>{window.removeEventListener('eventops-session-expired',expired);window.removeEventListener('storage',storageChanged);};
+  },[]);
+
   const handleOpenAuth = (role: UserRole = 'vendor') => {
     setAuthRolePreset(role);
     setIsAuthOpen(true);
   };
 
   const handleOpenVendorPortal = (eventId?: string) => {
+    setSelectedEventIdPreset(eventId);
     if (eventId) {
-      setSelectedEventIdPreset(eventId);
       handleSelectTab('vendor');
       return;
     }
@@ -218,7 +218,7 @@ export default function App() {
   };
 
   // Pending count for badge
-  const pendingCount = vendors.filter((v) => v.status === 'pending').length;
+  const pendingCount = currentUser?.role==='admin' ? vendors.filter((v) => v.status === 'pending').length : 0;
 
   // Filter registrations belonging to current user
   const userRegistrations = currentUser
@@ -243,6 +243,7 @@ export default function App() {
           onOpenAdminPortal={handleOpenAdminPortal}
           onOpenSponsorModal={() => handleOpenSponsorModal()}
           pendingCount={pendingCount}
+          platformName={platformName}
         />
       )}
 
@@ -296,14 +297,15 @@ export default function App() {
 
       {/* Main Content Area - Wide on desktop */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-24 sm:pb-12">
-        {loading ? (
+        {loadError && <div role="alert" className="mb-4 p-3 rounded-xl bg-rose-50 text-rose-800 text-sm flex justify-between gap-3"><span>{loadError}</span><button onClick={fetchData} className="font-bold underline">تلاش مجدد</button></div>}
+        {loading || verifyingSession ? (
           <div className="flex flex-col items-center justify-center min-h-[40vh] space-y-2">
             <div className="w-6 h-6 border-2 border-neutral-900 border-t-transparent rounded-full animate-spin" />
             <span className="text-xs text-neutral-500">در حال دریافت اطلاعات...</span>
           </div>
         ) : (
           <>
-            {currentTab === 'landing' && (
+            {(currentTab === 'landing' || currentTab === 'catalog') && (
               <LandingView
                 events={events}
                 vendors={vendors}
@@ -317,18 +319,20 @@ export default function App() {
 
             {currentTab === 'vendor' && (
               <VendorPanel
+                key={currentUser?.id || 'guest'}
                 events={events}
                 currentUser={currentUser}
                 onOpenAuth={() => handleOpenAuth('vendor')}
                 selectedEventIdPreset={selectedEventIdPreset}
                 onRegistrationSuccess={fetchData}
                 userRegistrations={userRegistrations}
-                onBackToLanding={() => setCurrentTab('landing')}
+                onBackToLanding={() => handleSelectTab('landing')}
               />
             )}
 
             {currentTab === 'admin' && (
-              <AdminPanel
+              currentUser?.role === 'admin' ? <AdminPanel
+                key={currentUser.id}
                 events={events}
                 vendors={vendors}
                 sponsors={sponsors}
@@ -336,8 +340,8 @@ export default function App() {
                 onOpenAuth={() => handleOpenAuth('admin')}
                 onOpenCatalog={handleOpenCatalog}
                 onRefreshData={fetchData}
-                onBackToLanding={() => setCurrentTab('landing')}
-              />
+                onBackToLanding={() => handleSelectTab('landing')}
+              /> : <div className="p-6 bg-white rounded-xl border text-center"><p>برای دسترسی به پنل مدیریت وارد شوید.</p><button className="mt-3 px-4 py-2 bg-neutral-900 rounded-lg text-white" onClick={handleOpenAdminPortal}>ورود مدیریت</button></div>
             )}
           </>
         )}
@@ -347,25 +351,27 @@ export default function App() {
       <EventCatalogModal
         event={activeCatalogEvent}
         vendors={vendors}
+        sponsors={sponsors}
         onClose={() => setActiveCatalogEvent(null)}
       />
 
       {/* Auth Modal */}
-      <AuthModal
+      {isAuthOpen && <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
         onLoginSuccess={handleLoginSuccess}
         initialRole={authRolePreset}
-      />
+      />}
 
       {/* Sponsor Registration Modal */}
-      <SponsorModal
+      {isSponsorModalOpen && <SponsorModal
         isOpen={isSponsorModalOpen}
         onClose={() => setIsSponsorModalOpen(false)}
         events={events}
         defaultEventId={sponsorModalEventId}
+        platformName={platformName}
         onSuccess={fetchData}
-      />
+      />}
 
       {/* Minimal Footer - ONLY shown on Public Landing View */}
       {!isMobilePanel && (
@@ -378,7 +384,8 @@ export default function App() {
             </div>
 
             {/* Action Icon Buttons */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap justify-center items-center gap-2">
+              <PWAInstallButton />
               <button
                 onClick={() => handleOpenVendorPortal()}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-neutral-200 hover:bg-neutral-50 text-neutral-800 text-xs font-medium transition cursor-pointer"

@@ -1,7 +1,7 @@
 import { apiFetch as fetch, downloadDocument } from '../api';
 import React, { useState, useMemo, useEffect } from 'react';
 import { EventItem, VendorRegistration, User, BoothTypeOption, SponsorItem } from '../types';
-import { formatShamsiLong, toPersianDigits, toEnglishDigits } from '../utils/shamsi';
+import { formatShamsiLong, formatShamsiDate, toPersianDigits, toEnglishDigits } from '../utils/shamsi';
 import {
   ShieldCheck,
   Building2,
@@ -87,23 +87,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     try {
       const res = await fetch('/api/admins');
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error||'خطا در دریافت مدیران');
       if (Array.isArray(data)) setAdminList(data);
     } catch (e) {
-      console.error('Error fetching admins:', e);
+      setAdminActionMessage({type:'error',text:(e as Error).message});
     } finally {
       setLoadingAdmins(false);
     }
   };
 
   useEffect(() => {
-    fetchAdmins();
-  }, []);
+    if(currentUser?.role==='admin')fetchAdmins();
+  }, [currentUser?.id,currentUser?.role]);
 
   const handleAddAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminActionMessage(null);
-    const cleanPhone = newAdminPhone.trim();
-    if (!cleanPhone || cleanPhone.length !== 11 || !cleanPhone.startsWith('09')) {
+    const cleanPhone = toEnglishDigits(newAdminPhone).trim();
+    if (!/^09[0-9]{9}$/.test(cleanPhone)) {
       setAdminActionMessage({ type: 'error', text: 'لطفاً شماره تلفن همراه ۱۱ رقمی معتبر وارد نمایید (مانند ۰۹۱۲۳۴۵۶۷۸۹)' });
       return;
     }
@@ -148,19 +149,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [localSponsors, setLocalSponsors] = useState<SponsorItem[]>(sponsors);
   const [updatingSponsorId, setUpdatingSponsorId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (sponsors && sponsors.length > 0) {
-      setLocalSponsors(sponsors);
-    } else {
-      // Fetch directly if not passed yet
-      fetch('/api/sponsors')
-        .then((res) => res.json())
-        .then((data) => {
-          if (Array.isArray(data)) setLocalSponsors(data);
-        })
-        .catch((e) => console.error('Error fetching sponsors:', e));
-    }
-  }, [sponsors]);
+  useEffect(()=>{setLocalSponsors(sponsors);},[sponsors]);
 
   // Selected vendor for inspection & approval bottom sheet
   const [selectedVendor, setSelectedVendor] = useState<VendorRegistration | null>(null);
@@ -173,6 +162,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
   const [newGalleryUrl, setNewGalleryUrl] = useState('');
   const [savingGallery, setSavingGallery] = useState(false);
+  const [galleryUploads,setGalleryUploads]=useState(0);
 
   // Dynamic Booth Location, Type & Requirements Management for an Event
   const [managingEvent, setManagingEvent] = useState<EventItem | null>(null);
@@ -181,7 +171,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [manageBannerUrl, setManageBannerUrl] = useState('');
   const [uploadingManageBanner, setUploadingManageBanner] = useState(false);
   const [manageLocation, setManageLocation] = useState('');
-  const [manageShamsiDate, setManageShamsiDate] = useState('1403/10/15');
+  const [manageShamsiDate, setManageShamsiDate] = useState(()=>formatShamsiDate());
   const [manageDuration, setManageDuration] = useState(4);
   const [manageMaxBooths, setManageMaxBooths] = useState(60);
   const [manageBoothPrice, setManageBoothPrice] = useState('');
@@ -210,7 +200,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newCategory, setNewCategory] = useState('فناوری و صنعت');
   const [newLocation, setNewLocation] = useState('');
-  const [newShamsiDate, setNewShamsiDate] = useState('1403/10/15');
+  const [newShamsiDate, setNewShamsiDate] = useState(()=>formatShamsiDate());
   const [newDuration, setNewDuration] = useState(4);
   const [newMaxBooths, setNewMaxBooths] = useState(60);
   const [newBoothPrice, setNewBoothPrice] = useState('۱۵,۰۰۰,۰۰۰ تومان');
@@ -261,31 +251,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setManageRules(event.rulesAndInstructions || '');
     setManageContractText(event.contractTemplateText || '');
     setManageTab('info');
-    setManageLocations(
-      event.boothLocations && event.boothLocations.length > 0
-        ? [...event.boothLocations]
-        : ['سالن خلیج فارس (اصلی)', 'سالن ملل (تخصصی)', 'محوطه باز شرقی']
-    );
-    setManageTypes(
-      event.boothTypes && event.boothTypes.length > 0
-        ? [...event.boothTypes]
-        : [
-            { id: 'standard', title: 'غرفه استاندارد پیش‌ساخته', price: '۱۲,۰۰۰,۰۰۰ تومان', description: 'پارتیشن، اسپات‌لایت، میز و صندلی' },
-            { id: 'special', title: 'غرفه خودساز (ویژه)', price: '۲۰,۰۰۰,۰۰۰ تومان', description: 'زمین خام بدون تجهیزات، مجاز به دکوراسیون سفارشی' },
-          ]
-    );
-    setManageRequirements(
-      event.boothRequirements && event.boothRequirements.length > 0
-        ? [...event.boothRequirements]
-        : [
-            'برق تک‌فاز ۱۶ آمپر استاندارد',
-            'برق سه‌فاز صنعتی',
-            'اینترنت فیبر نوری اختصاصی',
-            'میز کانتر و صندلی پرسنلی',
-            'استند و رول‌آپ تبلیغاتی',
-            'اسپات‌لایت و نورپردازی موضعی',
-          ]
-    );
+    setManageLocations([...(event.boothLocations || [])]);
+    setManageTypes([...(event.boothTypes || [])]);
+    setManageRequirements([...(event.boothRequirements || [])]);
+    setNewLocationInput('');setNewTypeTitle('');setNewTypePrice('');setNewTypeDesc('');setNewReqInput('');
     setManageGallery(event.gallery && event.gallery.length > 0 ? [...event.gallery] : []);
   };
 
@@ -302,6 +271,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setLoading: (loading: boolean) => void
   ) => {
     if (!file) return;
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5*1024*1024){alert('نوع یا حجم تصویر مجاز نیست');return;}
     setLoading(true);
     const reader = new FileReader();
     reader.onload = async () => {
@@ -346,7 +316,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             setManageGallery((prev) => [...prev, uploadedUrl]);
           }
         },
-        () => {}
+        loading=>setGalleryUploads(n=>Math.max(0,n+(loading?1:-1)))
       );
     });
     e.target.value = '';
@@ -370,7 +340,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleSaveDedicatedGallery = async () => {
-    if (!galleryEditingEvent) return;
+    if (!galleryEditingEvent || galleryUploads) return;
     setSavingGallery(true);
     try {
       const res = await fetch(`/api/events/${galleryEditingEvent.id}`, {
@@ -380,7 +350,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           gallery: galleryImages,
         }),
       });
-      if (!res.ok) throw new Error('خطا در ذخیره تصاویر گالری رویداد');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در ذخیره تصاویر گالری رویداد');}
       onRefreshData();
       setGalleryEditingEvent(null);
     } catch (err) {
@@ -399,7 +369,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      if (!res.ok) throw new Error('خطا در تغییر وضعیت اسپانسر');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در تغییر وضعیت اسپانسر');}
       const updated = await res.json();
       setLocalSponsors((prev) =>
         prev.map((s) => (s.id === sponsorId ? { ...s, status: updated.sponsor.status } : s))
@@ -416,7 +386,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!confirm('آیا از حذف این درخواست حامی اطمینان دارید؟')) return;
     try {
       const res = await fetch(`/api/sponsors/${sponsorId}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('خطا در حذف اسپانسر');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در حذف اسپانسر');}
       setLocalSponsors((prev) => prev.filter((s) => s.id !== sponsorId));
       onRefreshData();
     } catch (err) {
@@ -439,9 +409,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleAddBoothType = () => {
     const title = newTypeTitle.trim();
-    if (!title) return;
+    if (!title || manageTypes.some(t=>t.title===title)) return;
     const newType: BoothTypeOption = {
-      id: `type-${Date.now()}`,
+      id: crypto.randomUUID(),
       title,
       price: newTypePrice.trim() || 'توافقی',
       description: newTypeDesc.trim() || 'غرفه اختصاصی رویداد',
@@ -470,7 +440,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleSaveEventConfig = async () => {
-    if (!managingEvent) return;
+    if (!managingEvent || galleryUploads || uploadingManageBanner) return;
     if (!manageTitle.trim()) {
       alert('عنوان رویداد الزامی است');
       return;
@@ -486,9 +456,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           bannerUrl: manageBannerUrl.trim(),
           location: manageLocation.trim(),
           shamsiStartDate: manageShamsiDate.trim(),
-          durationDays: Number(manageDuration) || 1,
-          maxBooths: Number(manageMaxBooths) || 50,
-          boothPrice: manageBoothPrice.trim() || undefined,
+          durationDays: Number(manageDuration),
+          maxBooths: Number(manageMaxBooths),
+          boothPrice: manageBoothPrice.trim(),
           description: manageDescription.trim(),
           rulesAndInstructions: manageRules.trim(),
           contractTemplateText: manageContractText.trim(),
@@ -499,7 +469,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         }),
       });
 
-      if (!res.ok) throw new Error('خطا در ذخیره تنظیمات رویداد');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در ذخیره تنظیمات رویداد');}
 
       onRefreshData();
       setManagingEvent(null);
@@ -512,7 +482,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleDeleteEvent = async (event: EventItem) => {
     const confirmed = window.confirm(
-      `آیا از حذف کامل رویداد «${event.title}» اطمینان دارید؟\nاین عملیات برگشت‌پذیر نیست و اطلاعات مرتبط با غرفه‌داران این رویداد نیز حذف خواهد شد.`
+      `آیا از حذف کامل رویداد «${event.title}» اطمینان دارید؟\nاین عملیات برگشت‌پذیر نیست و درخواست‌های غرفه، نظرات و حامیان مرتبط نیز حذف خواهند شد.`
     );
     if (!confirmed) return;
 
@@ -545,11 +515,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         body: JSON.stringify({
           status: newStatus,
           assignedBoothNumber: assignBoothNumber.trim(),
-          adminNotes: adminNotes.trim() || undefined,
+          adminNotes: adminNotes.trim(),
         }),
       });
 
-      if (!res.ok) throw new Error('خطا در به‌روزرسانی وضعیت');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در به‌روزرسانی وضعیت');}
 
       onRefreshData();
       setSelectedVendor(null);
@@ -592,7 +562,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         }),
       });
 
-      if (!res.ok) throw new Error('خطا در ایجاد رویداد');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در ایجاد رویداد');}
 
       onRefreshData();
       setShowCreateEventModal(false);
@@ -608,10 +578,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }
   };
 
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard?.writeText(text);
-    setCopiedPhone(true);
-    setTimeout(() => setCopiedPhone(false), 2000);
+  const copyToClipboard = async (text:string) => {
+    try {await navigator.clipboard.writeText(text);setCopiedPhone(true);setTimeout(()=>setCopiedPhone(false),2000);}catch{alert('کپی شماره انجام نشد.');}
   };
 
   return (
@@ -1509,7 +1477,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       type="tel"
                       dir="ltr"
                       value={newAdminPhone}
-                      onChange={(e) => setNewAdminPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                      onChange={(e) => setNewAdminPhone(toEnglishDigits(e.target.value).replace(/[^0-9]/g, ''))}
                       placeholder="09123456789"
                       maxLength={11}
                       required
@@ -1602,7 +1570,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       >
                         <PhoneCall className="w-4 h-4" />
                       </a>
-                      {adminList.length > 1 && (
+                      {adminList.length > 1 && admin.id!==currentUser?.id && (
                         <button
                           type="button"
                           onClick={() => handleDeleteAdmin(admin.id, admin.phone)}
@@ -1727,6 +1695,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 </div>
               </div>
 
+              {selectedVendor.isContractSigned && <details className="p-3 border rounded-xl text-xs"><summary className="cursor-pointer">نسخه تعهدنامه امضاشده</summary><p className="mt-2 whitespace-pre-wrap">{selectedVendor.signedContractText || 'متن امضا در ثبت قدیمی ذخیره نشده است.'}</p><p className="mt-2 text-neutral-500">{selectedVendor.signedAt ? new Date(selectedVendor.signedAt).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'}) : ''}</p></details>}
               {/* Booth & Location requested */}
               <div className="grid grid-cols-2 gap-2">
                 <div className="p-3 bg-neutral-50 rounded-xl border border-neutral-200/70">
@@ -1881,7 +1850,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <h3 className="text-sm font-bold text-neutral-900">تعریف رویداد جدید</h3>
               </div>
               <button
-                onClick={() => setShowCreateEventModal(false)}
+                disabled={creatingEvent || uploadingNewBanner} onClick={() => setShowCreateEventModal(false)}
                 className="w-8 h-8 rounded-full bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center text-neutral-500 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -1928,7 +1897,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       )}
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         className="hidden"
                         disabled={uploadingNewBanner}
                         onChange={(e) => {
@@ -1999,7 +1968,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <input
                     type="number"
                     min={1}
-                    max={30}
+                    max={365}
                     value={newDuration}
                     onChange={(e) => setNewDuration(parseInt(e.target.value, 10) || 1)}
                     className="w-full rounded-xl border border-neutral-300 p-2.5 text-xs text-neutral-900 focus:border-neutral-900 outline-none"
@@ -2010,7 +1979,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <label className="block font-medium text-neutral-700 mb-1">ظرفیت غرفه‌ها</label>
                   <input
                     type="number"
-                    min={5}
+                    min={1}
+                    max={100000}
                     value={newMaxBooths}
                     onChange={(e) => setNewMaxBooths(parseInt(e.target.value, 10) || 50)}
                     className="w-full rounded-xl border border-neutral-300 p-2.5 text-xs text-neutral-900 focus:border-neutral-900 outline-none"
@@ -2070,7 +2040,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={creatingEvent}
+                  disabled={creatingEvent || uploadingNewBanner}
                   className="w-full py-3 rounded-xl bg-neutral-900 active:scale-98 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs safe-bottom"
                 >
                   {creatingEvent ? 'در حال ثبت...' : 'ثبت و انتشار رویداد'}
@@ -2107,7 +2077,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <button
-                onClick={() => setManagingEvent(null)}
+                disabled={savingEventConfig || galleryUploads>0 || uploadingManageBanner} onClick={() => setManagingEvent(null)}
                 className="w-8 h-8 rounded-full bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center text-neutral-500 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2207,7 +2177,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           )}
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/png,image/jpeg,image/webp"
                             className="hidden"
                             disabled={uploadingManageBanner}
                             onChange={(e) => {
@@ -2280,7 +2250,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <input
                         type="number"
                         min={1}
-                        max={30}
+                        max={365}
                         value={manageDuration}
                         onChange={(e) => setManageDuration(parseInt(e.target.value, 10) || 1)}
                         className="w-full rounded-xl border border-neutral-300 p-2.5 text-xs text-neutral-900 focus:border-neutral-900 outline-none"
@@ -2292,6 +2262,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <input
                         type="number"
                         min={1}
+                        max={100000}
                         value={manageMaxBooths}
                         onChange={(e) => setManageMaxBooths(parseInt(e.target.value, 10) || 50)}
                         className="w-full rounded-xl border border-neutral-300 p-2.5 text-xs text-neutral-900 focus:border-neutral-900 outline-none"
@@ -2588,7 +2559,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       <span className="text-[10px] text-neutral-400">کلیک یا درگ فایل</span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         multiple
                         className="hidden"
                         onChange={(e) => handleUploadGalleryFile(e, 'manager')}
@@ -2613,14 +2584,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="flex items-center gap-2 mr-auto">
                 <button
                   type="button"
-                  onClick={() => setManagingEvent(null)}
+                  disabled={savingEventConfig || galleryUploads>0 || uploadingManageBanner} onClick={() => setManagingEvent(null)}
                   className="px-4 py-2.5 rounded-xl text-neutral-600 hover:bg-neutral-100 text-xs font-medium cursor-pointer"
                 >
                   انصراف
                 </button>
                 <button
                   type="button"
-                  disabled={savingEventConfig}
+                  disabled={savingEventConfig || galleryUploads>0 || uploadingManageBanner}
                   onClick={handleSaveEventConfig}
                   className="py-2.5 px-6 rounded-xl bg-neutral-900 active:scale-98 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
                 >
@@ -2660,7 +2631,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
 
               <button
-                onClick={() => setGalleryEditingEvent(null)}
+                disabled={savingGallery || galleryUploads>0} onClick={() => setGalleryEditingEvent(null)}
                 className="w-8 h-8 rounded-full bg-neutral-100 hover:bg-neutral-200 flex items-center justify-center text-neutral-500 cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2683,7 +2654,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <span className="text-xs font-semibold text-amber-900">انتخاب عکس از دستگاه</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/png,image/jpeg,image/webp"
                       multiple
                       className="hidden"
                       onChange={(e) => handleUploadGalleryFile(e, 'dedicated')}
@@ -2768,14 +2739,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <div className="p-4 bg-white border-t border-neutral-200 flex items-center justify-between gap-3 safe-bottom">
               <button
                 type="button"
-                onClick={() => setGalleryEditingEvent(null)}
+                disabled={savingGallery || galleryUploads>0} onClick={() => setGalleryEditingEvent(null)}
                 className="px-4 py-2.5 rounded-xl text-neutral-600 hover:bg-neutral-100 text-xs font-medium cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="button"
-                disabled={savingGallery}
+                disabled={savingGallery || galleryUploads>0}
                 onClick={handleSaveDedicatedGallery}
                 className="flex-1 py-2.5 rounded-xl bg-neutral-900 active:scale-98 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
               >

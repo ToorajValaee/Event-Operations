@@ -33,7 +33,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
   onSuccess,
   platformName = 'سامانه رویدادها',
 }) => {
-  const [selectedEventId, setSelectedEventId] = useState<string>(defaultEventId);
+  const [selectedEventId, setSelectedEventId] = useState<string>(defaultEventId || 'platform');
   const [brandName, setBrandName] = useState('');
   const [companyName, setCompanyName] = useState('');
   const [contactPerson, setContactPerson] = useState('');
@@ -50,18 +50,16 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
   const [isSuccess, setIsSuccess] = useState(false);
 
   useEffect(() => {
-    if (defaultEventId) {
-      setSelectedEventId(defaultEventId);
-    } else if (events.length > 0 && !selectedEventId) {
-      setSelectedEventId(events[0].id);
-    }
-  }, [defaultEventId, events]);
+    setSelectedEventId(defaultEventId && events.some(ev=>ev.id===defaultEventId) ? defaultEventId : 'platform');
+  },[defaultEventId]);
 
   if (!isOpen) return null;
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value='';
+    if (!file || uploadingLogo) return;
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size>5*1024*1024){setErrorMsg('نوع یا حجم تصویر مجاز نیست');return;}
 
     setUploadingLogo(true);
     setErrorMsg('');
@@ -125,7 +123,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          eventId: selectedEventId || undefined,
+          eventId: selectedEventId === 'platform' ? undefined : selectedEventId,
           companyName: companyName.trim() || brandName.trim(),
           brandName: brandName.trim(),
           contactPerson: contactPerson.trim(),
@@ -172,7 +170,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
             </div>
           </div>
           <button
-            onClick={onClose}
+            disabled={submitting || uploadingLogo} onClick={onClose}
             className="p-2 rounded-xl text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -194,7 +192,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
               </div>
               <div className="pt-4">
                 <button
-                  onClick={onClose}
+                  disabled={submitting || uploadingLogo} onClick={onClose}
                   className="px-6 py-2.5 rounded-xl bg-neutral-900 text-white font-medium text-sm hover:bg-neutral-800 transition cursor-pointer"
                 >
                   بستن پنجره
@@ -221,7 +219,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
                   onChange={(e) => setSelectedEventId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 bg-white"
                 >
-                  <option value="" disabled>-- لطفاً رویداد مورد نظر را انتخاب کنید --</option>
+                  <option value="platform">حمایت عمومی از سامانه</option>
                   {events.map((ev) => (
                     <option key={ev.id} value={ev.id}>
                       {ev.title} ({ev.category})
@@ -229,7 +227,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
                   ))}
                 </select>
                 <p className="text-[11px] text-neutral-400 mt-1">
-                  لوگو و نام برند شما به صورت اختصاصی در صفحه، کارت رویداد و کاتالوگ این رویداد درج خواهد شد.
+                  پس از تأیید دبیرخانه، نشان تجاری شما در بخش حامیان نمایش داده خواهد شد.
                 </p>
               </div>
 
@@ -387,7 +385,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
                       <span>{uploadingLogo ? 'در حال آپلود...' : 'انتخاب و آپلود لوگوی رسمی'}</span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         onChange={handleLogoUpload}
                         disabled={uploadingLogo}
                         className="hidden"
@@ -438,7 +436,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
               <div className="pt-2 flex items-center justify-end gap-3 border-t border-neutral-100">
                 <button
                   type="button"
-                  onClick={onClose}
+                  disabled={submitting || uploadingLogo} onClick={onClose}
                   className="px-4 py-2 rounded-xl text-neutral-600 hover:bg-neutral-100 text-sm font-medium transition cursor-pointer"
                 >
                   انصراف

@@ -1,6 +1,7 @@
 import { apiFetch as fetch, downloadDocument } from '../api';
 import React, { useState, useEffect } from 'react';
 import { EventItem, VendorRegistration, User, BoothType } from '../types';
+import { eventContractText, eligibleEvents } from '../utils/registration';
 import { formatShamsiLong, toPersianDigits } from '../utils/shamsi';
 import {
   Store,
@@ -60,7 +61,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
   const [guildGroup, setGuildGroup] = useState(latestReg?.guildGroup || 'فناوری اطلاعات و نرم‌افزار');
   const [description, setDescription] = useState(latestReg?.description || '');
   // Mobile phone is locked to registered account phone!
-  const lockedPhone = currentUser?.phone || latestReg?.phone || '09121234567';
+  const lockedPhone = currentUser?.phone || latestReg?.phone || '';
   const [website, setWebsite] = useState(latestReg?.website || '');
   const [email, setEmail] = useState(latestReg?.email || '');
   const [logoUrl, setLogoUrl] = useState(latestReg?.logoUrl || '');
@@ -70,9 +71,13 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
 
   const [savingBrandInfo, setSavingBrandInfo] = useState(false);
   const [brandSaveSuccess, setBrandSaveSuccess] = useState('');
+  const [profileLoading,setProfileLoading]=useState(!!currentUser);
+  const [profileError,setProfileError]=useState('');
+  const [profileRetry,setProfileRetry]=useState(0);
+  const [resubmitting,setResubmitting]=useState<string|null>(null);
 
   // New Event Registration Form Modal / Drawer state
-  const [showNewRequestModal, setShowNewRequestModal] = useState(false);
+  const [showNewRequestModal, setShowNewRequestModal] = useState(!!currentUser && eligibleEvents(events,userRegistrations).some(e=>e.id===selectedEventIdPreset));
   const [selectedEventId, setSelectedEventId] = useState<string>(
     selectedEventIdPreset || (events[0]?.id || '')
   );
@@ -94,43 +99,48 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
-  // Synchronize brand info from props if they change
-  useEffect(() => {
-    if (latestReg) {
-      if (!brandName) setBrandName(latestReg.brandName);
-      if (!logoUrl && latestReg.hasLogo && latestReg.logoUrl && latestReg.logoUrl.trim().length > 5) {
-        setLogoUrl(latestReg.logoUrl);
+  // Load the durable profile once per account, including users with no registrations.
+  useEffect(()=>{
+    if(!currentUser) return;
+    let active=true;
+    setProfileLoading(true);setProfileError('');
+    fetch('/api/vendor-profile').then(async res=>{
+      if(!res.ok) throw new Error('خطا در دریافت پروفایل');
+      const {profile}=await res.json();
+      if(active && profile){
+        setBrandName(profile.brandName || '');setGuildGroup(profile.guildGroup || 'سایر اصناف');
+        setDescription(profile.description || '');setWebsite(profile.website || '');
+        setEmail(profile.email || '');setLogoUrl(profile.logoUrl || '');setBrandDocs(profile.documents || []);
       }
-      if (!description) setDescription(latestReg.description);
-      if (!website) setWebsite(latestReg.website || '');
-      if (!email) setEmail(latestReg.email || '');
-      if (brandDocs.length === 0 && latestReg.documents?.length > 0) {
-        setBrandDocs(latestReg.documents);
-      }
+    }).catch(()=>{if(active)setProfileError('دریافت پروفایل ناموفق بود.');})
+      .finally(()=>{if(active)setProfileLoading(false);});
+    return ()=>{active=false;};
+  },[currentUser?.id,profileRetry]);
+
+  const availableEvents=React.useMemo(()=>eligibleEvents(events,userRegistrations),[events,userRegistrations]);
+  const targetEvent=availableEvents.find(event=>event.id===selectedEventId);
+  useEffect(()=>{
+    if(selectedEventIdPreset && availableEvents.some(e=>e.id===selectedEventIdPreset)){
+      setSelectedEventId(selectedEventIdPreset);
+      if(currentUser)setShowNewRequestModal(true);
     }
-  }, [latestReg]);
+  },[selectedEventIdPreset,currentUser?.id]);
+  useEffect(()=>{
+    if(!availableEvents.some(e=>e.id===selectedEventId))setSelectedEventId(availableEvents[0]?.id || '');
+  },[availableEvents,selectedEventId]);
+  useEffect(()=>{
+    setIsAgreedAndSigned(false);setSignatoryName('');setRegError('');
+  },[showNewRequestModal,selectedEventId,targetEvent?.contractTemplateText,targetEvent?.rulesAndInstructions]);
+  useEffect(()=>{
+    setSelectedLocation(targetEvent?.boothLocations?.[0] || 'سالن اصلی');
+    setBoothType(targetEvent?.boothTypes?.[0]?.title || 'استاندارد');
+    setFacilities([]);
+  },[selectedEventId,targetEvent?.boothLocations,targetEvent?.boothTypes,targetEvent?.boothRequirements]);
 
-  useEffect(() => {
-    if (showNewRequestModal) { setIsAgreedAndSigned(false); setSignatoryName(currentUser?.fullName || ''); }
-  }, [showNewRequestModal, selectedEventId]);
-
-  // Target event for registration
-  const targetEvent = events.find((e) => e.id === selectedEventId) || events[0];
-
-  // Initialize selected location when target event changes
-  useEffect(() => {
-    if (targetEvent?.boothLocations && targetEvent.boothLocations.length > 0) {
-      if (!selectedLocation || !targetEvent.boothLocations.includes(selectedLocation)) {
-        setSelectedLocation(targetEvent.boothLocations[0]);
-      }
-    } else {
-      setSelectedLocation('سالن اصلی');
-    }
-
-    if (targetEvent?.boothTypes && targetEvent.boothTypes.length > 0) {
-      setBoothType(targetEvent.boothTypes[0].title);
-    }
-  }, [targetEvent]);
+  const signingRegistration=userRegistrations.find(reg=>reg.id===signingRegId);
+  const signingEvent=events.find(event=>event.id===signingRegistration?.eventId);
+  const signingTerms=signingEvent ? eventContractText(signingEvent) : '';
+  useEffect(()=>{setAgreeTermsChecked(false);},[signingTerms,signingRegId]);
 
   const commonGuilds = [
     'فناوری اطلاعات و نرم‌افزار',
@@ -161,7 +171,11 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
     type: 'logo' | 'license' | 'other'
   ) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value='';
+    if(!file || uploadingLogo || uploadingDoc) return;
+    const allowed=type==='logo'?['image/png','image/jpeg','image/webp']:['image/png','image/jpeg','image/webp','application/pdf'];
+    if(!allowed.includes(file.type) || file.size>(type==='logo'?5:10)*1024*1024){alert('نوع یا حجم فایل مجاز نیست');return;}
+    if(type==='logo')setUploadingLogo(true);else setUploadingDoc(true);
 
     const reader = new FileReader();
     reader.onload = async () => {
@@ -216,29 +230,14 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
       const cleanLogo = logoUrl ? logoUrl.trim() : '';
       const hasRealLogo = Boolean(cleanLogo && cleanLogo.length > 5);
 
-      if (userRegistrations.length > 0) {
-        await Promise.all(
-          userRegistrations.map(async (reg) => {
-            const response = await fetch(`/api/vendors/${reg.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                brandName: brandName.trim(),
-                guildGroup: guildGroup.trim(),
-                description: description.trim(),
-                website: website.trim(),
-                email: email.trim(),
-                logoUrl: hasRealLogo ? cleanLogo : '',
-                hasLogo: hasRealLogo,
-                documents: brandDocs,
-              }),
-            });
-            if (!response.ok) { const data=await response.json(); throw new Error(data.error || 'خطا در ذخیره اطلاعات برند'); }
-          })
-        );
-      }
-
-      setBrandSaveSuccess(userRegistrations.length ? 'مشخصات و لوگوی برند با موفقیت ذخیره شد.' : 'اطلاعات هنگام ثبت اولین درخواست غرفه ذخیره خواهد شد.');
+      const response = await fetch('/api/vendor-profile',{
+        method:'PUT',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({brandName:brandName.trim(),guildGroup:guildGroup.trim(),description:description.trim(),website:website.trim(),email:email.trim(),logoUrl:hasRealLogo?cleanLogo:'',documents:brandDocs})
+      });
+      const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'خطا در ذخیره اطلاعات برند');
+      // Keep the normalized persisted values in this form.
+      setWebsite(data.profile.website);setBrandSaveSuccess('مشخصات و لوگوی برند با موفقیت ذخیره شد.');
       onRegistrationSuccess();
       setTimeout(() => setBrandSaveSuccess(''), 4000);
     } catch (err) {
@@ -268,11 +267,13 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
       return;
     }
 
-    if (!selectedEventId) {
+    if (!targetEvent) {
       setRegError('لطفاً یک رویداد را انتخاب نمایید.');
       return;
     }
 
+    if(isAgreedAndSigned && !signatoryName.trim()){setRegError('نام نماینده امضاکننده الزامی است.');return;}
+    if(uploadingLogo || uploadingDoc || profileLoading || profileError)return;
     setSubmittingReg(true);
     try {
       const isSigned = isAgreedAndSigned && Boolean(signatoryName.trim());
@@ -299,6 +300,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
           requestedFacilities: facilities,
           isContractSigned: isSigned,
           signedBy: isSigned ? signatoryName.trim() : '',
+          acceptedContractText:isSigned ? eventContractText(targetEvent) : undefined,
         }),
       });
 
@@ -326,6 +328,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
       return;
     }
 
+    if(!signingTerms || signingRegistration?.status==='rejected')return;
     setSigningContract(true);
     try {
       const res = await fetch(`/api/vendors/${regId}`, {
@@ -334,10 +337,11 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
         body: JSON.stringify({
           isContractSigned: true,
           signedBy: signNameInput.trim(),
+          acceptedContractText:signingTerms,
         }),
       });
 
-      if (!res.ok) throw new Error('خطا در ثبت امضای قرارداد');
+      if (!res.ok) {const data=await res.json();throw new Error(data.error || 'خطا در ثبت امضای قرارداد');}
 
       onRegistrationSuccess();
       setSigningRegId(null);
@@ -378,7 +382,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
             </div>
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>امضای دیجیتال و صدور کارت الکترونیک غرفه</span>
+              <span>تأیید و ثبت الکترونیکی تعهدنامه</span>
             </div>
           </div>
 
@@ -397,6 +401,15 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
   // -------------------------------------------------------------
   // AUTHENTICATED STATE: NATIVE MOBILE APP INTERFACE
   // -------------------------------------------------------------
+  if(profileLoading || profileError) return <div className="p-6 rounded-xl border bg-white text-center text-sm" role={profileError?'alert':'status'}>{profileError || 'در حال دریافت پروفایل…'} {profileError && <button className="underline" onClick={()=>setProfileRetry(n=>n+1)}>تلاش مجدد</button>}</div>;
+  async function resubmit(reg:VendorRegistration){
+    setResubmitting(reg.id);
+    try{
+      const response=await fetch('/api/vendors/'+reg.id+'/resubmit',{method:'POST'});
+      if(!response.ok){const data=await response.json();throw new Error(data.error||'خطا در ارسال اصلاحات');}
+      onRegistrationSuccess();
+    }catch(error){alert((error as Error).message);}finally{setResubmitting(null);}
+  }
   return (
     <div className="w-full space-y-4 pb-20">
       {/* Mobile Top App Bar */}
@@ -428,6 +441,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
         </div>
 
         <button
+          disabled={!availableEvents.length}
           onClick={() => setShowNewRequestModal(true)}
           className="px-3 py-2 rounded-xl bg-neutral-900 active:scale-95 text-white text-xs font-medium transition cursor-pointer flex items-center gap-1.5 shadow-xs"
         >
@@ -436,6 +450,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
         </button>
       </div>
 
+      {availableEvents.length===0 && <p className="text-xs text-neutral-600 bg-neutral-100 rounded-xl p-3">رویداد دارای ظرفیت و قابل ثبت‌نام دیگری وجود ندارد.</p>}
       {/* Native Segmented Tab Control */}
       <div className="p-1 bg-neutral-200/80 rounded-xl flex items-center gap-1 touch-control">
         <button
@@ -537,6 +552,8 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                     </div>
                   )}
 
+                  {isRevision && <div className="flex flex-wrap gap-2"><button onClick={()=>setActiveTab('info')} className="px-3 py-2 rounded-lg border text-xs">ویرایش مدارک و پروفایل</button><button disabled={resubmitting===reg.id} onClick={()=>resubmit(reg)} className="px-3 py-2 rounded-lg bg-neutral-900 text-white text-xs">ارسال مجدد برای بررسی</button></div>}
+                  {reg.isContractSigned && <details className="text-xs border rounded-lg p-2"><summary className="cursor-pointer">متن تعهدنامه امضاشده</summary><p className="whitespace-pre-wrap mt-2">{reg.signedContractText || 'متن نسخه امضاشده در ثبت قدیمی ذخیره نشده است.'}</p></details>}
                   {/* Booth Details Mobile Grid */}
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     {/* Assigned Booth Number */}
@@ -613,16 +630,16 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                           امضا شده توسط: <strong>{reg.signedBy || reg.brandName}</strong> ({reg.signedAt && !Number.isNaN(Date.parse(reg.signedAt)) ? new Date(reg.signedAt).toLocaleDateString('fa-IR') : reg.signedAt || 'ثبت رویداد'})
                         </span>
                       </div>
-                    ) : (
+                    ) : reg.status==='rejected' ? <p className="text-xs text-neutral-500">درخواست ردشده قابل امضا نیست.</p> : (
                       <div className="space-y-2 pt-1">
                         <p className="text-[11px] text-neutral-500 leading-relaxed">
-                          جهت قطعی شدن حضور در سالن و صدور کارت ورود، امضای الکترونیک تعهدنامه الزامی است.
+                          جهت ثبت پذیرش شرایط حضور در سالن، تعهدنامه را مطالعه و تأیید کنید.
                         </p>
                         <button
                           type="button"
                           onClick={() => {
                             setSigningRegId(reg.id);
-                            setSignNameInput(currentUser?.fullName || '');
+                            setSignNameInput('');
                             setAgreeTermsChecked(false);
                           }}
                           className="w-full py-2.5 rounded-xl bg-neutral-900 active:scale-98 text-white text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs"
@@ -648,7 +665,8 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                 </p>
               </div>
               <button
-                onClick={() => setShowNewRequestModal(true)}
+                disabled={!availableEvents.length}
+          onClick={() => setShowNewRequestModal(true)}
                 className="py-3 px-5 rounded-2xl bg-neutral-900 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shadow-xs"
               >
                 <Plus className="w-4 h-4" />
@@ -700,7 +718,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                       <Camera className="w-4 h-4" />
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         className="hidden"
                         onChange={(e) => handleFileUpload(e, 'logo')}
                       />
@@ -713,7 +731,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                       <span>{uploadingLogo ? 'در حال آپلود...' : (logoUrl ? 'تغییر لوگو' : 'بارگذاری لوگو')}</span>
                       <input
                         type="file"
-                        accept="image/*"
+                        accept="image/png,image/jpeg,image/webp"
                         className="hidden"
                         onChange={(e) => handleFileUpload(e, 'logo')}
                       />
@@ -882,7 +900,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                     <span>{uploadingDoc ? 'در حال آپلود...' : '+ افزودن مدرک'}</span>
                     <input
                       type="file"
-                      accept=".pdf,.jpg,.jpeg,.png"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
                       className="hidden"
                       onChange={(e) => handleFileUpload(e, 'license')}
                     />
@@ -931,7 +949,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={savingBrandInfo}
+                  disabled={savingBrandInfo || uploadingLogo || uploadingDoc}
                   className="w-full py-3.5 rounded-2xl bg-neutral-900 active:scale-98 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm safe-bottom"
                 >
                   {savingBrandInfo ? 'در حال ذخیره...' : 'ذخیره و به‌روزرسانی مشخصات برند'}
@@ -985,7 +1003,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                   onChange={(e) => setSelectedEventId(e.target.value)}
                   className="w-full rounded-xl border border-neutral-300 p-2.5 text-xs text-neutral-900 bg-white outline-none"
                 >
-                  {events.map((ev) => (
+                  {availableEvents.map((ev) => (
                     <option key={ev.id} value={ev.id}>
                       {ev.title} (آغاز: {formatShamsiLong(ev.shamsiStartDate)})
                     </option>
@@ -1099,8 +1117,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                   {(targetEvent?.boothTypes?.length
                     ? targetEvent.boothTypes
                     : [
-                        { id: 'std', title: 'غرفه پیش‌ساخته استاندارد', price: '۱۲,۰۰۰,۰۰۰ تومان', description: 'پارتیشن و روشنایی' },
-                        { id: 'spc', title: 'غرفه خودساز ویژه', price: '۲۰,۰۰۰,۰۰۰ تومان', description: 'دکوراسیون سفارشی' },
+                        { id: 'standard', title: 'استاندارد', price: targetEvent?.boothPrice || 'توافقی' },
                       ]
                   ).map((b) => (
                     <button
@@ -1137,9 +1154,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                   ۵. امکانات و تجهیزات جانبی
                 </label>
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {(targetEvent?.boothRequirements?.length
-                    ? targetEvent.boothRequirements
-                    : ['برق استاندارد', 'اینترنت فیبر نوری', 'میز و صندلی کانتر', 'استند نمایشگاهی']
+                  {(targetEvent?.boothRequirements || []
                   ).map((fac) => {
                     const isChecked = facilities.includes(fac);
                     return (
@@ -1166,9 +1181,8 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                 <label className="block font-bold text-neutral-900">
                   ۶. تعهدنامه رسمی رویداد
                 </label>
-                <div className="p-2.5 rounded-xl bg-white border border-neutral-200 text-[11px] text-neutral-600 leading-relaxed max-h-24 overflow-y-auto">
-                  {targetEvent?.contractTemplateText ||
-                    'غرفه‌دار متعهد به رعایت استانداردهای ایمنی، نظم عمومی سالن و تحویل به موقع غرفه می‌باشد.'}
+                <div className="p-2.5 rounded-xl bg-white border border-neutral-200 text-[11px] text-neutral-600 leading-relaxed whitespace-pre-wrap max-h-24 overflow-y-auto">
+                  {targetEvent ? eventContractText(targetEvent) : 'رویدادی برای ثبت‌نام وجود ندارد.'}
                 </div>
 
                 <label className="flex items-start gap-2 cursor-pointer pt-1">
@@ -1191,6 +1205,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                     <input
                       type="text"
                       value={signatoryName}
+                      required
                       onChange={(e) => setSignatoryName(e.target.value)}
                       placeholder="نام و نام خانوادگی / سمت"
                       className="w-full rounded-xl border border-neutral-300 px-3 py-2 text-xs bg-white outline-none"
@@ -1203,7 +1218,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
               <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={submittingReg}
+                  disabled={submittingReg || !targetEvent || uploadingLogo || uploadingDoc}
                   className="w-full py-3.5 rounded-2xl bg-neutral-900 active:scale-98 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm safe-bottom"
                 >
                   {submittingReg ? 'در حال ثبت...' : 'ارسال نهایی درخواست غرفه'}
@@ -1230,7 +1245,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
               <div className="flex items-center gap-2">
                 <FileCheck2 className="w-5 h-5 text-neutral-900" />
                 <h3 className="text-sm font-bold text-neutral-900">
-                  امضای دیجیتال قرارداد رویداد
+                  ثبت پذیرش تعهدنامه رویداد
                 </h3>
               </div>
               <button
@@ -1246,8 +1261,8 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
                 <span className="font-bold text-neutral-800 block text-xs">
                   متن تعهدنامه و شرایط رسمی:
                 </span>
-                <p className="text-neutral-700 leading-relaxed text-xs">
-                  غرفه‌دار متعهد می‌گردد کلیه قوانین، استانداردهای ایمنی، مقررات حراستی و ساعات تحویل و تخلیه غرفه را بر اساس آیین‌نامه اجرایی سالن رعایت نماید. مسئولیت هرگونه خسارت به عهده متقاضی خواهد بود.
+                <p className="text-neutral-700 leading-relaxed text-xs whitespace-pre-wrap">
+                  {signingTerms}
                 </p>
               </div>
 
@@ -1279,11 +1294,11 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
               <div className="pt-2">
                 <button
                   type="button"
-                  disabled={signingContract}
+                  disabled={signingContract || !agreeTermsChecked || !signNameInput.trim() || !signingTerms}
                   onClick={() => handleSignContract(signingRegId)}
                   className="w-full py-3.5 rounded-2xl bg-neutral-900 active:scale-98 text-white font-bold text-xs transition cursor-pointer flex items-center justify-center gap-1.5 shadow-sm safe-bottom"
                 >
-                  {signingContract ? 'در حال ثبت...' : 'تایید نهایی و امضای دیجیتال قرارداد'}
+                  {signingContract ? 'در حال ثبت...' : 'تایید نهایی و امضای الکترونیکی قرارداد'}
                 </button>
               </div>
             </div>
@@ -1311,6 +1326,7 @@ export const VendorPanel: React.FC<VendorPanelProps> = ({
         {/* Center Prominent New Booth Action */}
         <button
           type="button"
+          disabled={!availableEvents.length}
           onClick={() => setShowNewRequestModal(true)}
           className="w-12 h-12 -mt-5 rounded-full bg-neutral-900 text-white flex items-center justify-center shadow-lg active:scale-95 transition cursor-pointer"
           title="رزرو غرفه جدید"

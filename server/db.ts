@@ -10,6 +10,7 @@ import type {
   SponsorItem,
   SponsorStatus,
   BoothTypeOption,
+  VendorProfile,
 } from '../src/types.js';
 
 const { Pool } = pg;
@@ -20,6 +21,7 @@ interface LocalDataStore {
   vendors: VendorRegistration[];
   sponsors: SponsorItem[];
   reviews: VendorReview[];
+  profiles?: Record<string, VendorProfile>;
 }
 
 class DatabaseService {
@@ -28,6 +30,7 @@ class DatabaseService {
   public readonly ready: Promise<void>;
 
   // In-memory cache / local state
+  private memoryProfiles = new Map<string, VendorProfile>();
   private memoryUsers: Map<string, User> = new Map();
   private memoryEvents: Map<string, EventItem> = new Map();
   private memoryVendors: Map<string, VendorRegistration> = new Map();
@@ -52,6 +55,7 @@ class DatabaseService {
       if (fs.existsSync(this.localDataFilePath)) {
         const raw = fs.readFileSync(this.localDataFilePath, 'utf-8');
         const data: LocalDataStore = JSON.parse(raw);
+        for (const [id, profile] of Object.entries(data.profiles || {})) this.memoryProfiles.set(id,profile);
         if (Array.isArray(data.users)) {
           data.users.forEach((u) => {
             this.memoryUsers.set(u.id, u);
@@ -84,6 +88,7 @@ class DatabaseService {
       }
 
       const store: LocalDataStore = {
+        profiles: Object.fromEntries(this.memoryProfiles),
         users: Array.from(uniqueUsers.values()),
         events: Array.from(this.memoryEvents.values()),
         vendors: Array.from(this.memoryVendors.values()),
@@ -130,6 +135,11 @@ class DatabaseService {
           full_name VARCHAR(255) NOT NULL,
           role VARCHAR(20) NOT NULL,
           created_at TIMESTAMPTZ DEFAULT NOW()
+        );
+
+        CREATE TABLE IF NOT EXISTS vendor_profiles (
+          user_id VARCHAR(64) PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          profile JSONB NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS events (
@@ -223,6 +233,7 @@ class DatabaseService {
         ALTER TABLE vendor_registrations ADD COLUMN IF NOT EXISTS is_contract_signed BOOLEAN DEFAULT FALSE;
         ALTER TABLE vendor_registrations ADD COLUMN IF NOT EXISTS signed_by VARCHAR(255) DEFAULT '';
         ALTER TABLE vendor_registrations ADD COLUMN IF NOT EXISTS signed_at VARCHAR(100) DEFAULT '';
+        ALTER TABLE vendor_registrations ADD COLUMN IF NOT EXISTS signed_contract_text TEXT;
       `);
 
       } finally { client.release(); }
@@ -300,6 +311,7 @@ class DatabaseService {
       boothLocations: this.parseJsonField<string[]>(row.booth_locations, []),
       boothTypes: this.parseJsonField<BoothTypeOption[]>(row.booth_types, []),
       boothRequirements: this.parseJsonField<string[]>(row.booth_requirements, []),
+      activeRegistrationCount: Number(row.activeRegistrationCount) || 0,
       vendorCount: vendorCount !== undefined ? vendorCount : (Number(row.vendorCount) || 0),
       createdAt: row.created_at ? new Date(row.created_at).toISOString() : new Date().toISOString(),
     };
@@ -326,6 +338,7 @@ class DatabaseService {
       assignedBoothNumber: row.assigned_booth_number || '',
       isContractSigned: Boolean(row.is_contract_signed),
       signedBy: row.signed_by || '',
+      signedContractText: row.signed_contract_text ?? undefined,
       signedAt: row.signed_at || '',
       status: row.status || 'pending',
       adminNotes: row.admin_notes || '',
@@ -488,7 +501,8 @@ class DatabaseService {
       try {
         const res = await this.pool.query(`
           SELECT e.*,
-                 COUNT(v.id) FILTER (WHERE v.status = 'approved')::int as "vendorCount"
+                 COUNT(v.id) FILTER (WHERE v.status = 'approved')::int as "vendorCount",
+                 COUNT(v.id) FILTER (WHERE v.status <> 'rejected')::int as "activeRegistrationCount"
           FROM events e
           LEFT JOIN vendor_registrations v ON e.id = v.event_id
           GROUP BY e.id
@@ -509,6 +523,7 @@ class DatabaseService {
       return {
         ...ev,
         vendorCount: vList.length,
+        activeRegistrationCount: Array.from(this.memoryVendors.values()).filter(v=>v.eventId===ev.id && v.status!=='rejected').length,
       };
     });
   }
@@ -518,7 +533,8 @@ class DatabaseService {
       try {
         const res = await this.pool.query(
           `SELECT e.*,
-                  COUNT(v.id) FILTER (WHERE v.status = 'approved')::int as "vendorCount"
+                  COUNT(v.id) FILTER (WHERE v.status = 'approved')::int as "vendorCount",
+                 COUNT(v.id) FILTER (WHERE v.status <> 'rejected')::int as "activeRegistrationCount"
            FROM events e
            LEFT JOIN vendor_registrations v ON e.id = v.event_id
            WHERE e.id = $1
@@ -543,6 +559,7 @@ class DatabaseService {
     return {
       ...ev,
       vendorCount: vList.length,
+        activeRegistrationCount: Array.from(this.memoryVendors.values()).filter(v=>v.eventId===ev.id && v.status!=='rejected').length,
     };
   }
 
@@ -697,6 +714,36 @@ class DatabaseService {
   // ---------------------------------------------------------------------------
   // VENDOR REGISTRATIONS
   // ---------------------------------------------------------------------------
+  public async getVendorProfile(userId:string): Promise<VendorProfile|null> {
+    if (this.pool && this.isPostgresConnected) {
+      const result = await this.pool.query('SELECT profile FROM vendor_profiles WHERE user_id=$1',[userId]);
+      if (result.rows[0]) return result.rows[0].profile;
+    } else if (this.memoryProfiles.has(userId)) return this.memoryProfiles.get(userId)!;
+    const reg = (await this.getVendors()).filter(v=>v.userId===userId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
+    if (!reg) return null;
+    const {brandName,guildGroup,description,email,website,logoUrl,documents}=reg;
+    return {brandName,guildGroup,description,email,website,logoUrl,documents};
+  }
+
+  public async saveVendorProfile(userId:string, profile:VendorProfile) {
+    if (this.pool && this.isPostgresConnected) {
+      const client=await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('INSERT INTO vendor_profiles(user_id,profile) VALUES ($1,$2) ON CONFLICT(user_id) DO UPDATE SET profile=EXCLUDED.profile',[userId,JSON.stringify(profile)]);
+        await client.query(`UPDATE vendor_registrations SET brand_name=$2,guild_group=$3,description=$4,email=$5,website=$6,logo_url=$7,has_logo=$8,documents=$9,updated_at=NOW() WHERE user_id=$1`,
+          [userId,profile.brandName,profile.guildGroup,profile.description,profile.email,profile.website,profile.logoUrl,!!profile.logoUrl,JSON.stringify(profile.documents)]);
+        await client.query('COMMIT');
+      } catch(error) { await client.query('ROLLBACK'); throw error; }
+      finally {client.release();}
+    } else {
+      this.memoryProfiles.set(userId,profile);
+      for(const [id,reg] of this.memoryVendors) if(reg.userId===userId) this.memoryVendors.set(id,{...reg,...profile,hasLogo:!!profile.logoUrl,updatedAt:new Date().toISOString()});
+      this.saveToLocalStore();
+    }
+    return profile;
+  }
+
   public async getVendors(eventId?: string): Promise<VendorRegistration[]> {
     if (this.isPostgresConnected && this.pool) {
       try {
@@ -762,9 +809,9 @@ class DatabaseService {
             id, event_id, user_id, brand_name, guild_group, description, phone, email, website,
             logo_url, has_logo, documents, booth_type, selected_location, requested_facilities,
             assigned_booth_number, is_contract_signed, signed_by, signed_at, status, admin_notes,
-            rating_average, rating_count, created_at, updated_at
+            rating_average, rating_count, created_at, updated_at, signed_contract_text
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
           ON CONFLICT (id) DO UPDATE SET
             event_id = EXCLUDED.event_id,
             user_id = EXCLUDED.user_id,
@@ -784,6 +831,7 @@ class DatabaseService {
             is_contract_signed = EXCLUDED.is_contract_signed,
             signed_by = EXCLUDED.signed_by,
             signed_at = EXCLUDED.signed_at,
+            signed_contract_text = EXCLUDED.signed_contract_text,
             status = EXCLUDED.status,
             admin_notes = EXCLUDED.admin_notes,
             updated_at = NOW()`,
@@ -813,6 +861,7 @@ class DatabaseService {
             normalized.ratingCount || 0,
             normalized.createdAt || new Date().toISOString(),
             normalized.updatedAt || new Date().toISOString(),
+            normalized.signedContractText ?? null,
           ]
         );
         return normalized;
