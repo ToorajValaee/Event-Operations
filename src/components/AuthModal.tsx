@@ -1,7 +1,7 @@
 import { apiFetch as fetch } from '../api';
 import React, { useState, useEffect } from 'react';
 import { User, UserRole } from '../types';
-import { toPersianDigits } from '../utils/shamsi';
+import { toPersianDigits, toEnglishDigits } from '../utils/shamsi';
 import { Phone, ArrowRight, CheckCircle2, ShieldCheck, Store, X, Key, Eye, EyeOff, Lock, UserCheck } from 'lucide-react';
 
 interface AuthModalProps {
@@ -27,7 +27,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [countdown, setCountdown] = useState(120);
+  const [countdown, setCountdown] = useState(180);
 
   // Sync role when initialRole changes
   useEffect(() => {
@@ -36,7 +36,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setStep('phone');
       setErrorMessage('');
       setOtpCode('');
-      setCountdown(120);
+      setCountdown(180);
       setAdminAuthMethod('secret_key');
     }
   }, [isOpen, initialRole]);
@@ -55,8 +55,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleAdminSecretLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
-    const cleanPhone = phone.trim();
-    if (!cleanPhone || cleanPhone.length !== 11 || !cleanPhone.startsWith('09')) {
+    const cleanPhone = toEnglishDigits(phone).trim();
+    if (!/^09[0-9]{9}$/.test(cleanPhone)) {
       setErrorMessage('لطفاً شماره تلفن همراه ۱۱ رقمی معتبر وارد نمایید (مانند ۰۹۱۲۳۴۵۶۷۸۹)');
       return;
     }
@@ -94,8 +94,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setErrorMessage('');
-    const cleanPhone = phone.trim();
-    if (!cleanPhone || cleanPhone.length !== 11 || !cleanPhone.startsWith('09')) {
+    const cleanPhone = toEnglishDigits(phone).trim();
+    if (!/^09[0-9]{9}$/.test(cleanPhone)) {
       setErrorMessage('لطفاً شماره تلفن همراه ۱۱ رقمی معتبر وارد نمایید (مانند ۰۹۱۲۳۴۵۶۷۸۹)');
       return;
     }
@@ -113,7 +113,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
 
       setStep('otp');
-      setCountdown(120);
+      setCountdown(Number(data.expiresIn) || 180);
       setOtpCode('');
     } catch (err) {
       setErrorMessage((err as Error).message);
@@ -126,8 +126,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
-    const cleanCode = otpCode.trim();
-    if (!cleanCode) {
+    const cleanCode = toEnglishDigits(otpCode).trim();
+    if (!/^\d{5}$/.test(cleanCode)) {
       setErrorMessage('لطفاً کد تایید را وارد نمایید');
       return;
     }
@@ -138,7 +138,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          phone: phone.trim(),
+          phone: toEnglishDigits(phone).trim(),
           code: cleanCode,
           role,
         }),
@@ -169,11 +169,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <p className="text-[11px] text-neutral-500 mt-0.5">
               {role === 'admin'
                 ? 'ورود با کلید امنیتی یا اعتبارسنجی پیامکی'
-                : 'احراز هویت دومرحله‌ای با پیامک کد تایید یکبار مصرف'}
+                : 'ورود با کد تأیید یکبار مصرف پیامکی'}
             </p>
           </div>
           <button
-            onClick={onClose}
+            disabled={loading} onClick={onClose}
             className="p-1 rounded-md text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -275,7 +275,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="tel"
                         dir="ltr"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                        onChange={(e) => setPhone(toEnglishDigits(e.target.value).replace(/[^0-9]/g, ''))}
                         placeholder="09120000000"
                         maxLength={11}
                         required
@@ -332,7 +332,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         type="tel"
                         dir="ltr"
                         value={phone}
-                        onChange={(e) => setPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                        onChange={(e) => setPhone(toEnglishDigits(e.target.value).replace(/[^0-9]/g, ''))}
                         placeholder="09123456789"
                         maxLength={11}
                         required
@@ -384,8 +384,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="text"
                   dir="ltr"
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.trim())}
-                  placeholder={role === 'admin' ? 'کد تایید یا کلید امنیتی' : '• • • • •'}
+                  onChange={(e) => setOtpCode(toEnglishDigits(e.target.value).replace(/[^0-9]/g,'').slice(0,5))}
+                  placeholder={role === 'admin' ? 'کد تایید پیامکی' : '• • • • •'}
                   required
                   autoFocus
                   className="w-full tracking-widest text-center text-base font-mono font-bold rounded-lg border border-neutral-200 py-2 text-neutral-900 focus:border-neutral-900 outline-none"
@@ -415,7 +415,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <button
                 type="submit"
-                disabled={loading || !otpCode.trim()}
+                disabled={loading || !/^\d{5}$/.test(otpCode) || countdown<=0}
                 className="w-full rounded-lg bg-neutral-900 py-2.5 text-xs font-medium text-white hover:bg-neutral-800 transition disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
               >
                 {loading ? 'در حال بررسی...' : 'ورود به سامانه'}

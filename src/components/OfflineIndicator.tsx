@@ -22,9 +22,9 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs sm:text-sm font-medium text-white shadow-xl animate-bounce">
+    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-xl bg-amber-600 px-4 py-2.5 text-xs sm:text-sm font-medium text-white shadow-xl max-w-[calc(100vw-2rem)]">
       <WifiOff className="w-4 h-4 shrink-0" />
-      <span>اتصال به اینترنت برقرار نیست — اطلاعات در حالت ذخیره محلی نمایش داده می‌شود.</span>
+      <span>اتصال به اینترنت برقرار نیست — برای دریافت اطلاعات جدید و ثبت تغییرات دوباره متصل شوید.</span>
     </div>
   );
 };

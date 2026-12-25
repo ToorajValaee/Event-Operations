@@ -1,10 +1,16 @@
-export function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+export async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   const target = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin);
   const token = localStorage.getItem('event_ops_token');
   // Never attach our bearer token to an external URL.
   if (token && target.origin === window.location.origin) headers.set('Authorization','Bearer '+token);
-  return globalThis.fetch(input,{...init,headers});
+  const response = await globalThis.fetch(input,{...init,headers});
+  if (response.status === 401 && token && target.origin === window.location.origin && !target.pathname.startsWith('/api/auth/') && localStorage.getItem('event_ops_token') === token) {
+    localStorage.removeItem('event_ops_token');
+    localStorage.removeItem('event_ops_user');
+    window.dispatchEvent(new Event('eventops-session-expired'));
+  }
+  return response;
 }
 
 export async function downloadDocument(url: string, name: string) {

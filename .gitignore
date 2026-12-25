@@ -10,3 +10,6 @@ coverage/
 data/
 
 server-dist/
+
+playwright-report/
+test-results/

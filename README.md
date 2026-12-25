@@ -117,4 +117,6 @@ docker-compose up -d
 - Persist and back up `/app/data` (including private documents and local uploads).
 - New vendor documents require owner or administrator authentication. Existing documents that were previously uploaded directly to a public MinIO bucket or public file URL need a separate migration and storage-access review.
 - Keep a single app instance until shared/distributed rate limiting and transactional capacity enforcement are implemented. Configure `TRUST_PROXY_HOPS=1` only when exactly one trusted reverse proxy is the sole path to the application; otherwise leave unset.
-- Run `npm run lint`, `npm test` and `npm run build` before publishing.
+- Run `npm run lint`, `npm test` and `npm run build` before publishing. Install Chromium with `npx playwright install chromium`, then run `npm run test:e2e` to exercise real browser/UI workflows against an isolated API instance. These tests are also enforced by CI and the manual image publication workflow.
+- Brand profiles persist before registration and are updated atomically with the exhibitor’s existing records. New contract signatures preserve the event terms actually accepted; historical signatures without a recorded snapshot remain explicitly identified as legacy.
+- PWA installation and offline shell are supported; fresh data and mutations require connectivity. Authenticated API responses are not stored in the service-worker cache.

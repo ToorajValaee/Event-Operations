@@ -16,7 +16,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'سامانه مدیریت رویداد و غرفه‌داران',
           short_name: 'EventOps',
-          description: 'سامانه جامع مدیریت رویدادها، ثبت‌نام و تایید غرفه‌داران با تقویم شمسی و دسترسی آفلاین',
+          description: 'سامانه جامع مدیریت رویدادها، ثبت‌نام و تایید غرفه‌داران با تقویم شمسی و قابلیت نصب',
           theme_color: '#1e293b',
           background_color: '#0f172a',
           display: 'standalone',
@@ -46,6 +46,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          navigateFallbackDenylist: [/^\/api(?:\/|$)/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {

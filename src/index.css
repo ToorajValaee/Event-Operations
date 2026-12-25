@@ -163,22 +163,10 @@ body {
 
 /* Print styles for Event Catalog Export */
 @media print {
-  body * {
-    visibility: hidden;
-  }
-  #printable-catalog, #printable-catalog * {
-    visibility: visible;
-  }
-  #printable-catalog {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 100%;
-    margin: 0;
-    padding: 20px;
-    background: white !important;
-    color: black !important;
-  }
+  body:has(#printable-catalog) #root > div > :not(.catalog-modal) { display:none !important; }
+  body:has(#printable-catalog) .catalog-modal, body:has(#printable-catalog) .catalog-modal > div { position:static !important; display:block !important; max-height:none !important; height:auto !important; overflow:visible !important; }
+  #printable-catalog { display:block !important; height:auto !important; overflow:visible !important; width:100%; margin:0; padding:0; background:white !important; color:black !important; }
+
   .no-print {
     display: none !important;
   }

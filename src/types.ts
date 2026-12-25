@@ -38,6 +38,7 @@ export interface EventItem {
   createdAt: string;
   status?: EventStatus;
   vendorCount?: number;
+  activeRegistrationCount?: number;
 }
 
 export type SponsorTier = 'platinum' | 'gold' | 'silver' | 'bronze' | 'supporter';
@@ -90,6 +91,7 @@ export interface VendorRegistration {
   assignedBoothNumber?: string; // e.g. 'غرفه B-12'
   isContractSigned?: boolean;
   signedBy?: string; // Full name of signatory
+  signedContractText?: string; // Immutable copy of the exact accepted terms; absent on legacy signatures
   signedAt?: string; // Shamsi or ISO timestamp of signature
   status: RegistrationStatus;
   adminNotes?: string;
@@ -114,3 +116,5 @@ export interface OtpSession {
   code: string;
   expiresAt: number;
 }
+
+export type VendorProfile = Pick<VendorRegistration, 'brandName' | 'guildGroup' | 'description' | 'email' | 'website' | 'logoUrl' | 'documents'>;

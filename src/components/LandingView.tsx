@@ -1,6 +1,6 @@
 import { apiFetch as fetch } from '../api';
-import React, { useState, useMemo } from 'react';
-import { EventItem, VendorRegistration, SponsorItem } from '../types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { EventItem, VendorRegistration, SponsorItem, VendorReview } from '../types';
 import { formatShamsiLong, toPersianDigits, getEventStatus } from '../utils/shamsi';
 import { SponsorCarousel } from './SponsorCarousel';
 import { EventGalleryModal } from './EventGalleryModal';
@@ -51,6 +51,16 @@ export const LandingView: React.FC<LandingViewProps> = ({
   const [reviewerName, setReviewerName] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewSuccess, setReviewSuccess] = useState(false);
+  const [reviews,setReviews]=useState<VendorReview[]>([]);
+  const [reviewsLoading,setReviewsLoading]=useState(false);
+  const [reviewError,setReviewError]=useState('');
+  const [reviewsRetry,setReviewsRetry]=useState(0);
+  useEffect(()=>{
+    if(!reviewingVendor)return;
+    let active=true;setReviews([]);setReviewsLoading(true);setReviewError('');
+    fetch('/api/vendors/'+reviewingVendor.id+'/reviews').then(async res=>{if(!res.ok)throw Error('خطا در دریافت نظرات');return res.json();}).then(data=>{if(active)setReviews(data);}).catch(()=>{if(active)setReviewError('دریافت نظرات ناموفق بود.');}).finally(()=>{if(active)setReviewsLoading(false);});
+    return ()=>{active=false;};
+  },[reviewingVendor?.id,reviewsRetry]);
 
   // Selected event object
   const activeEvent = useMemo(() => {
@@ -103,16 +113,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
       });
 
       if (!res.ok) { const data=await res.json(); throw new Error(data.error || 'خطا در ثبت نظر'); }
-      if (res.ok) {
-        setReviewSuccess(true);
-        onRefreshData();
-        setTimeout(() => {
-          setReviewSuccess(false);
-          setReviewingVendor(null);
-          setReviewComment('');
-          setReviewerName('');
-        }, 1200);
-      }
+      const data=await res.json();
+      setReviews(old=>[data.review,...old]);
+      setReviewSuccess(true);setReviewComment('');setReviewerName('');onRefreshData();
     } catch (err) {
       alert((err as Error).message);
     } finally {
@@ -359,12 +362,13 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   </button>
 
                   <button
+                    disabled={status==='past' || (event.activeRegistrationCount ?? event.vendorCount ?? 0)>=event.maxBooths}
                     onClick={() => onOpenVendorPanel(event.id)}
                     title="ثبت درخواست غرفه در این رویداد"
                     className="py-1.5 px-2.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-100 text-neutral-700 text-xs font-medium transition cursor-pointer flex items-center gap-1"
                   >
                     <Store className="w-3.5 h-3.5 text-neutral-500" />
-                    <span>رزرو غرفه</span>
+                    <span>{status==='past'?'ثبت‌نام بسته است':(event.activeRegistrationCount ?? event.vendorCount ?? 0)>=event.maxBooths?'ظرفیت تکمیل':'رزرو غرفه'}</span>
                   </button>
 
                   <button
@@ -410,6 +414,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
         ) : null}
       </section>
 
+      {onOpenSponsorModal && sponsors.some(s=>!s.eventId && s.status==='approved') && <SponsorCarousel sponsors={sponsors.filter(s=>!s.eventId)} onOpenSponsorModal={()=>onOpenSponsorModal()} title="حامیان عمومی سامانه" />}
       {/* Sponsoring Request Section (Moved AFTER the Events) */}
       <section className="p-6 sm:p-8 rounded-2xl bg-gradient-to-br from-amber-50/80 via-white to-orange-50/60 border border-amber-200/80 shadow-xs">
         <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
@@ -422,7 +427,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               برند و خدمات خود را در معتبرترین رویدادها به هزاران مخاطب معرفی کنید
             </h2>
             <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
-              هر رویداد دارای بسته‌های حمایتی اختصاصی (پلاتینیوم، طلایی، نقره‌ای و رسانه‌ای) است. با ثبت درخواست حامی، لوگو و نشان تجاری شما به عنوان حامی رسمی رویداد مربوطه در کارت‌های رویداد، استیج و کاتالوگ‌های چاپی درج می‌شود.
+              با انتخاب سطح حمایت و رویداد هدف یا حمایت عمومی از سامانه، درخواست خود را برای بررسی دبیرخانه ارسال کنید. پس از تأیید، برند شما در محل مرتبط با حمایت و کاتالوگ نمایش داده می‌شود.
             </p>
 
             {/* Feature pills */}
@@ -431,10 +436,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 ✓ ثبت رسمی در تقویم و صفحه اختصاصی رویداد
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200/60 font-medium">
-                ✓ جایگاه برجسته در کاتالوگ PDF و بنرهای ورودی
+                ✓ معرفی در کاتالوگ قابل چاپ
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-white border border-amber-200/60 font-medium">
-                ✓ استند و پاویون اختصاصی ویژه حامیان برتر
+                ✓ ثبت پیشنهاد و بودجه حمایتی
               </span>
             </div>
           </div>
@@ -659,7 +664,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                         </div>
 
                         <button
-                          onClick={() => setReviewingVendor(vendor)}
+                          onClick={() => {setReviewStars(5);setReviewComment('');setReviewerName('');setReviewSuccess(false);setReviewingVendor(vendor);}}
                           className="text-[11px] text-neutral-600 hover:text-neutral-900 hover:underline cursor-pointer flex items-center gap-1"
                         >
                           <MessageSquare className="w-3 h-3 text-neutral-400" />
@@ -693,7 +698,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
       {/* Review & Rating Modal */}
       {reviewingVendor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-neutral-950/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-sm bg-white rounded-xl shadow-xl overflow-hidden border border-neutral-200">
+          <div className="w-full max-w-sm bg-white rounded-xl shadow-xl overflow-y-auto max-h-[90vh] border border-neutral-200">
             <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
               <div>
                 <h4 className="font-bold text-xs text-neutral-900">
@@ -702,17 +707,22 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <p className="text-[11px] text-neutral-500">غرفه {reviewingVendor.assignedBoothNumber || '-'}</p>
               </div>
               <button
-                onClick={() => setReviewingVendor(null)}
+                disabled={submittingReview} onClick={() => setReviewingVendor(null)}
                 className="text-neutral-400 hover:text-neutral-600 p-1"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
+            <div className="p-4 border-b border-neutral-200 space-y-2 max-h-52 overflow-y-auto">
+              <h5 className="text-xs font-bold">نظرات بازدیدکنندگان</h5>
+              {reviewsLoading ? <p className="text-xs">در حال دریافت…</p> : reviewError ? <p role="alert" className="text-xs">{reviewError} <button className="underline" onClick={()=>setReviewsRetry(n=>n+1)}>تلاش مجدد</button></p> : reviews.length===0 ? <p className="text-xs text-neutral-500">هنوز نظری ثبت نشده است.</p> : reviews.map(review=><div key={review.id} className="rounded-lg bg-neutral-50 p-2 text-xs"><div className="flex justify-between font-semibold"><span>{review.reviewerName}</span><span>{toPersianDigits(review.stars)} ★</span></div><p className="mt-1 whitespace-pre-wrap break-words">{review.comment}</p></div>)}
+            </div>
             {reviewSuccess ? (
               <div className="p-8 text-center space-y-2">
                 <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
                 <p className="text-xs font-semibold text-neutral-800">با تشکر، نظر شما ثبت شد.</p>
+                <button onClick={()=>setReviewingVendor(null)} className="rounded-lg bg-neutral-900 px-4 py-2 text-xs text-white">بستن نظر</button>
               </div>
             ) : (
               <form onSubmit={handleSubmitReview} className="p-4 space-y-3">
@@ -723,6 +733,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                       <button
                         key={star}
                         type="button"
+                        aria-label={'امتیاز '+star} aria-pressed={star===reviewStars}
                         onClick={() => setReviewStars(star)}
                         className="p-1 cursor-pointer transition hover:scale-110"
                       >
@@ -770,7 +781,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <div className="pt-2 flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setReviewingVendor(null)}
+                    disabled={submittingReview} onClick={() => setReviewingVendor(null)}
                     className="px-3 py-1.5 rounded-lg text-xs text-neutral-600 hover:bg-neutral-100 cursor-pointer"
                   >
                     انصراف

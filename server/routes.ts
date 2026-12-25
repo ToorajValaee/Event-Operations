@@ -6,6 +6,7 @@ import { storage } from './storage.js';
 import { sendOtpSms, notifyVendorRequestCreated, notifyVendorStatusChanged } from './sms.js';
 import { signJwt, verifyJwt } from './auth.js';
 import { normalizePhone, textField, validUrl, validShamsi, validList, validDocuments, isRecord, REGISTRATION_STATUSES, SPONSOR_STATUSES, SPONSOR_TIERS } from './validation.js';
+import { eventContractText } from '../src/utils/registration.js';
 import { toEnglishDigits, getEventStatus } from '../src/utils/shamsi.js';
 import type { EventItem, VendorRegistration, VendorReview, User, SponsorItem, SponsorStatus } from '../src/types.js';
 
@@ -59,6 +60,7 @@ apiRouter.use(async (req, res, next) => {
     const user = payload ? await db.getUserById(payload.id) : null;
     // Previously issued tokens must not inherit a later elevation or survive demotion.
     res.locals.user = user && payload && user.phone === payload.phone && user.role === payload.role ? {...user} : null;
+    if (header?.startsWith('Bearer ') && !res.locals.user && !req.path.startsWith('/auth/')) return res.status(401).json({error:'نشست کاربری نامعتبر است'});
     next();
   } catch(error) { next(error); }
 });
@@ -72,7 +74,7 @@ function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 const publicVendor = (v: VendorRegistration) => {
-  const {phone,email,documents,signedBy,signedAt,adminNotes,userId,isContractSigned,...safe} = v;
+  const {phone,email,documents,signedBy,signedAt,signedContractText,adminNotes,userId,isContractSigned,...safe} = v;
   return safe;
 };
 const publicSponsor = (s: SponsorItem) => {
@@ -89,8 +91,9 @@ const secretMatches = (input: string, expected: string) => {
 const error400 = (res: Response) => res.status(400).json({error:'اطلاعات ارسالی نامعتبر است'});
 const validInt = (v: unknown, min: number, max: number) => Number.isInteger(v) && Number(v) >= min && Number(v) <= max;
 const optionalText = (v: unknown, max: number) => v === undefined || textField(v,max);
+const optionalEmail = (v:unknown) => v===undefined || (typeof v==='string' && (!v.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim())));
 const optionalUrl = (v: unknown) => v === undefined || validUrl(v);
-const validBoothTypes = (v: unknown) => Array.isArray(v) && v.length <= 100 && v.every(t =>
+const validBoothTypes = (v: unknown) => Array.isArray(v) && v.length <= 100 && new Set(v.map(t=>t?.id)).size===v.length && new Set(v.map(t=>t?.title)).size===v.length && v.every(t =>
   isRecord(t) && textField(t.id,100,true) && textField(t.title,50,true) && optionalText(t.price,100) && optionalText(t.description,1000));
 function validateEventInput(body: any, create: boolean) {
   if (!isRecord(body)) return false;
@@ -117,8 +120,9 @@ function validateVendorInput(body: any, create: boolean) {
     }
   }
   // Existing projects stored links without a scheme; accept a bare hostname by prefixing https.
-  if (typeof body.website === 'string' && body.website.trim() && !/^[a-z][a-z0-9+.-]*:/i.test(body.website.trim()) && !body.website.startsWith('/')) body.website = 'https://' + body.website.trim();
-  return (body.website === undefined ? !create : textField(body.website,255,true) && validUrl(body.website,false))
+  if (typeof body.website === 'string' && body.website.trim() && !/^[a-z][a-z0-9+.-]*:/i.test(String(body.website).trim()) && !body.website.startsWith('/')) body.website = 'https://' + body.website.trim();
+  return (body.website === undefined ? !create : textField(body.website,255,true) && validUrl(body.website,false) && /^https?:\/\//i.test(String(body.website).trim()))
+    && optionalEmail(body.email)
     && optionalUrl(body.logoUrl)
     && (body.documents === undefined || validDocuments(body.documents))
     && (body.requestedFacilities === undefined || validList(body.requestedFacilities))
@@ -162,7 +166,7 @@ apiRouter.post('/auth/send-otp', limitByIp('otp-send',30,180000), async (req: Re
       return res.status(503).json({error:'ارسال کد تأیید ناموفق بود، مجدداً تلاش کنید'});
     }
     session.ready = true;
-    res.json({success:true,message:result.message,devCode:process.env.NODE_ENV === 'production' ? undefined : result.devCode,isSimulated:result.isSimulated});
+    res.json({success:true,message:result.message,expiresIn:Math.max(0,Math.floor((session.expires-Date.now())/1000)),devCode:process.env.NODE_ENV === 'production' ? undefined : result.devCode,isSimulated:result.isSimulated});
   } catch (error) {
     console.error('Error sending OTP');
     res.status(500).json({error:'خطا در ارسال کد تایید پیامکی'});
@@ -283,16 +287,8 @@ apiRouter.get('/auth/me', async (req: Request, res: Response) => {
 // -------------------------------------------------------------
 apiRouter.get('/events', async (req: Request, res: Response) => {
   try {
-    // Try Redis cache
-    const cacheKey = 'cache:events:all';
-    const cached = await cache.get(cacheKey);
-    if (cached) {
-      return res.json(JSON.parse(cached));
-    }
-
+    // Registration availability must reflect committed requests, not a stale cache.
     const events = await db.getEvents();
-    // Cache for 60 seconds
-    await cache.set(cacheKey, JSON.stringify(events), 60);
     res.json(events);
   } catch (error) {
     console.error('Error fetching events:', error);
@@ -441,9 +437,21 @@ apiRouter.get('/vendors', async (req: Request, res: Response) => {
 });
 
 async function documentsAllowed(documents: {url:string}[], owner: string) {
-  const prior = new Set((await db.getVendors()).filter(v=>v.userId===owner).flatMap(v=>(v.documents||[]).map(d=>d.url)));
+  const prior = new Set([...(await db.getVendors()).filter(v=>v.userId===owner).flatMap(v=>(v.documents||[]).map(d=>d.url)), ...((await db.getVendorProfile(owner))?.documents||[]).map(d=>d.url)]);
   return documents.every(d=>prior.has(d.url) || (d.url.startsWith('/api/private-files/'+owner+'/') && storage.hasPrivate(owner,d.url.split('/').pop()!)));
 }
+
+// A brand profile is durable even before the first event registration.
+apiRouter.get('/vendor-profile',requireAuth,async (req,res,next)=>{
+  try {res.json({profile:await db.getVendorProfile(res.locals.user.id)});} catch(error){next(error);}
+});
+apiRouter.put('/vendor-profile',requireAuth,serialize(async(req,res)=>{
+  if (!validateVendorInput(req.body,true)) return error400(res);
+  const {brandName,guildGroup,description='',email='',website,logoUrl='',documents=[]}=req.body;
+  if (!(await documentsAllowed(documents,res.locals.user.id))) return error400(res);
+  const profile=await db.saveVendorProfile(res.locals.user.id,{brandName:brandName.trim(),guildGroup:guildGroup.trim(),description:description.trim(),email:email.trim(),website:website.trim(),logoUrl:logoUrl.trim(),documents});
+  res.json({success:true,profile});
+}));
 
 // Registration endpoint (supports both /vendors and /vendors/register)
 const handleVendorRegistration = async (req: Request, res: Response) => {
@@ -475,13 +483,14 @@ const handleVendorRegistration = async (req: Request, res: Response) => {
     if (documents.length && !(await documentsAllowed(documents,res.locals.user.id))) return error400(res);
     const event = await db.getEventById(eventId);
  if(!event) return res.status(404).json({error:'رویداد یافت نشد'});
+ if(isContractSigned && req.body.acceptedContractText !== eventContractText(event)) return res.status(409).json({error:'متن تعهدنامه تغییر کرده است؛ اطلاعات رویداد را به‌روز کنید و دوباره تأیید نمایید.'});
  if(getEventStatus(event.shamsiStartDate,event.durationDays)==='past') return res.status(409).json({error:'مهلت ثبت نام رویداد پایان یافته است'});
  if(event.boothLocations?.length && !event.boothLocations.includes(selectedLocation)) return error400(res);
  if(event.boothTypes?.length && !event.boothTypes.some(t=>t.title===boothType || t.id===boothType)) return error400(res);
- if(event.boothRequirements?.length && requestedFacilities.some((f:string)=>!event.boothRequirements!.includes(f))) return error400(res);
+ if(Array.isArray(event.boothRequirements) && requestedFacilities.some((f:string)=>!event.boothRequirements!.includes(f))) return error400(res);
  const registrations = await db.getVendors(eventId);
- if(registrations.filter(v=>v.status !== 'rejected').length >= event.maxBooths) return res.status(409).json({error:'Capacity reached'});
- if(registrations.some(v=>v.userId === res.locals.user.id)) return res.status(409).json({error:'Already registered'});
+ if(registrations.filter(v=>v.status !== 'rejected').length >= event.maxBooths) return res.status(409).json({error:'ظرفیت ثبت‌نام رویداد تکمیل شده است'});
+ if(registrations.some(v=>v.userId === res.locals.user.id)) return res.status(409).json({error:'برای این رویداد قبلاً درخواست ثبت کرده‌اید'});
  const cleanWebsite = (website || '').trim();
     if (!cleanWebsite) {
       return res.status(400).json({ error: 'آدرس وب‌سایت یا پیج شبکه اجتماعی (اینستاگرام، لینکدین و...) الزامی است' });
@@ -509,6 +518,7 @@ const handleVendorRegistration = async (req: Request, res: Response) => {
       assignedBoothNumber: '',
       isContractSigned: Boolean(isContractSigned),
       signedBy: isContractSigned ? signedBy.trim() : '',
+      signedContractText: isContractSigned ? eventContractText(event) : undefined,
       signedAt: isContractSigned ? new Date().toISOString() : '',
       status: 'pending', // Starts pending admin approval
       adminNotes: 'در انتظار بررسی مدارک، پیج/وب‌سایت و جانمایی توسط دبیرخانه رویداد',
@@ -547,8 +557,9 @@ apiRouter.post('/vendors', requireAuth, serialize(handleVendorRegistration));
 async function validAssignment(vendor: VendorRegistration, fields: any) {
   const others = (await db.getVendors(vendor.eventId)).filter(v=>v.id!==vendor.id && v.status!=='rejected');
   const status = fields.status ?? vendor.status;
-  const booth = (fields.assignedBoothNumber ?? vendor.assignedBoothNumber ?? '').trim().toLowerCase();
-  if (status!=='rejected' && booth && others.some(v=>v.assignedBoothNumber?.trim().toLowerCase()===booth && (v.selectedLocation||'')===(fields.selectedLocation??vendor.selectedLocation??''))) return false;
+  const normalizeBooth=(value:string)=>toEnglishDigits(value).normalize('NFKC').trim().toLowerCase();
+  const booth = normalizeBooth(fields.assignedBoothNumber ?? vendor.assignedBoothNumber ?? '');
+  if (status!=='rejected' && booth && others.some(v=>normalizeBooth(v.assignedBoothNumber || '')===booth && (v.selectedLocation||'')===(fields.selectedLocation??vendor.selectedLocation??''))) return false;
   if (vendor.status==='rejected' && status!=='rejected') {
     const event=await db.getEventById(vendor.eventId);
     if (!event || others.length>=event.maxBooths) return false;
@@ -594,6 +605,10 @@ apiRouter.patch('/vendors/:id', requireAuth, serialize(async (req: Request, res:
     if (fields.boothType !== undefined) vendor.boothType = fields.boothType;
     if (fields.requestedFacilities !== undefined) vendor.requestedFacilities = fields.requestedFacilities;
     if (fields.isContractSigned === true && !vendor.isContractSigned) {
+      const event=await db.getEventById(vendor.eventId);
+      if (!event || vendor.status==='rejected') return res.status(409).json({error:'این درخواست قابل امضا نیست'});
+      if (fields.acceptedContractText !== eventContractText(event)) return res.status(409).json({error:'متن تعهدنامه تغییر کرده است؛ اطلاعات را به‌روز کنید و دوباره تأیید نمایید.'});
+      vendor.signedContractText = eventContractText(event);
       vendor.isContractSigned = true;
       vendor.signedAt = new Date().toISOString();
       vendor.signedBy = fields.signedBy.trim();
@@ -623,6 +638,16 @@ apiRouter.patch('/vendors/:id', requireAuth, serialize(async (req: Request, res:
     console.error('Error updating vendor:', error);
     res.status(500).json({ error: 'خطا در به‌روزرسانی اطلاعات غرفه' });
   }
+}));
+
+apiRouter.post('/vendors/:id/resubmit',requireAuth,serialize(async(req,res)=>{
+  const vendor=await db.getVendorById(req.params.id);
+  if (!vendor || vendor.userId!==res.locals.user.id) return res.status(404).json({error:'درخواست یافت نشد'});
+  if (vendor.status!=='revision_needed') return res.status(409).json({error:'این درخواست در وضعیت اصلاح نیست'});
+  const event=await db.getEventById(vendor.eventId);
+  if (!event || getEventStatus(event.shamsiStartDate,event.durationDays)==='past') return res.status(409).json({error:'مهلت ارسال اصلاحات پایان یافته است'});
+  const updated=await db.saveVendor({...vendor,status:'pending',updatedAt:new Date().toISOString()});
+  res.json({success:true,vendor:updated});
 }));
 
 apiRouter.patch('/vendors/:id/status', requireAdmin, serialize(async (req: Request, res: Response) => {
@@ -810,6 +835,7 @@ apiRouter.get('/catalog/:eventId', async (req: Request, res: Response) => {
     res.json({
       event,
       totalVendors: approvedVendors.length,
+      sponsors: (await db.getSponsors(eventId,true)).map(publicSponsor),
       categories: categoriesMap,
       vendors: approvedVendors.map(publicVendor),
     });
@@ -852,7 +878,7 @@ apiRouter.post('/sponsors', limitByIp('sponsor',10,60000), serialize(async (req:
       message,
     } = req.body as any;
 
-    if (!textField(brandName,255,true) || !textField(contactPerson,255,true) || !normalizePhone(phone) || !optionalText(companyName,255) || !optionalText(email,100) || (!optionalText(website,255) || !optionalUrl(website)) || !optionalUrl(logoUrl) || !SPONSOR_TIERS.includes(tier) || !optionalText(budgetProposal,10000) || !optionalText(message,10000)) {
+    if (!textField(brandName,255,true) || !textField(contactPerson,255,true) || !normalizePhone(phone) || !optionalText(companyName,255) || !optionalText(email,100) || !optionalEmail(email) || (!optionalText(website,255) || !optionalUrl(website) || (website?.trim() && !/^https?:\/\//i.test(website.trim()))) || !optionalUrl(logoUrl) || !SPONSOR_TIERS.includes(tier) || !optionalText(budgetProposal,10000) || !optionalText(message,10000)) {
       return res.status(400).json({ error: 'نام برند، شخص رابط و شماره تماس الزامی است' });
     }
 

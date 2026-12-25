@@ -132,7 +132,9 @@ export function jalaliToGregorian(jy: number, jm: number, jd: number): { gy: num
  * Formats current date or provided date as Shamsi string (e.g. "۱۴۰۳/۰۸/۱۵")
  */
 export function formatShamsiDate(date: Date = new Date()): string {
-  const { jy, jm, jd } = gregorianToJalali(date.getFullYear(), date.getMonth() + 1, date.getDate());
+  const parts = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+  const get = (type:string) => Number(parts.find(p=>p.type===type)?.value);
+  const { jy, jm, jd } = gregorianToJalali(get('year'),get('month'),get('day'));
   const mStr = jm < 10 ? `0${jm}` : `${jm}`;
   const dStr = jd < 10 ? `0${jd}` : `${jd}`;
   return `${jy}/${mStr}/${dStr}`;
