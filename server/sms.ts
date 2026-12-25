@@ -29,6 +29,10 @@ export async function sendTextSms(phone: string, text: string): Promise<{ succes
   const normalizedPhone = normalizeIranianPhone(phone);
 
   if (!apiKey || !lineNumber) {
+    if (process.env.NODE_ENV === 'production') {
+      console.warn('SMS notification credentials are not configured');
+      return { success: false, isSimulated: false };
+    }
     console.log(`\n========================================`);
     console.log(`💬 [SMS.ir TEXT NOTIFICATION (DEV SIMULATION)]`);
     console.log(`📱 To: ${normalizedPhone}`);
@@ -46,6 +50,7 @@ export async function sendTextSms(phone: string, text: string): Promise<{ succes
 
     const response = await fetch('https://api.sms.ir/v1/send/bulk', {
       method: 'POST',
+      signal: AbortSignal.timeout(10000),
       headers: {
         'x-api-key': apiKey,
         'Content-Type': 'application/json',
@@ -78,6 +83,7 @@ export async function sendOtpSms(phone: string, code: string): Promise<SendOtpRe
 
   // If no API key is provided, run in high-fidelity dev mode
   if (!apiKey) {
+    if (process.env.NODE_ENV === 'production') return { success: false, message: 'سرویس پیامکی تنظیم نشده است', isSimulated: false };
     console.log(`\n========================================`);
     console.log(`📲 [SMS.ir DEV SIMULATOR]`);
     console.log(`📱 Phone: ${normalizedPhone}`);
@@ -109,6 +115,7 @@ export async function sendOtpSms(phone: string, code: string): Promise<SendOtpRe
 
     const response = await fetch('https://api.sms.ir/v1/send/verify', {
       method: 'POST',
+      signal: AbortSignal.timeout(10000),
       headers: {
         'x-api-key': apiKey,
         'Content-Type': 'application/json',
@@ -126,7 +133,8 @@ export async function sendOtpSms(phone: string, code: string): Promise<SendOtpRe
         isSimulated: false,
       };
     } else {
-      console.warn('SMS.ir returned non-success response:', data);
+      console.warn('SMS.ir OTP send rejected:', data.status);
+      if (process.env.NODE_ENV === 'production') return { success: false, message: 'خطا در ارسال کد تأیید', isSimulated: false };
       return {
         success: true, // Graceful fallback so user is not blocked
         message: `پیامک به دلیل خطای سامانه ارسال نشد (${data.message || 'اعتبار یا الگو'}). کد آزمایشی نمایش داده می‌شود.`,
@@ -135,7 +143,8 @@ export async function sendOtpSms(phone: string, code: string): Promise<SendOtpRe
       };
     }
   } catch (error) {
-    console.error('Error contacting SMS.ir:', error);
+    console.error('Error contacting SMS.ir');
+    if (process.env.NODE_ENV === 'production') return { success: false, message: 'خطا در ارسال کد تأیید', isSimulated: false };
     return {
       success: true,
       message: 'خطا در ارتباط با سرور پیامک؛ کد به صورت تستی نمایش داده می‌شود',

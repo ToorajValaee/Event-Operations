@@ -37,7 +37,7 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     try {
       const saved = localStorage.getItem('event_ops_user');
-      if (saved) {
+      if (saved && localStorage.getItem('event_ops_token')) {
         return JSON.parse(saved);
       }
     } catch {
@@ -50,6 +50,7 @@ export default function App() {
   const [vendors, setVendors] = useState<VendorRegistration[]>([]);
   const [sponsors, setSponsors] = useState<SponsorItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const fetchGeneration = React.useRef(0);
 
   // Modals
   const [isAuthOpen, setIsAuthOpen] = useState(false);
@@ -77,8 +78,10 @@ export default function App() {
           },
         });
 
+        if (localStorage.getItem('event_ops_token') !== token) return;
         if (res.ok) {
           const data = await res.json();
+          if (localStorage.getItem('event_ops_token') !== token) return;
           if (data.user) {
             setCurrentUser(data.user);
             localStorage.setItem('event_ops_user', JSON.stringify(data.user));
@@ -90,6 +93,9 @@ export default function App() {
           // Token expired or invalid
           localStorage.removeItem('event_ops_token');
           localStorage.removeItem('event_ops_user');
+          ++fetchGeneration.current;
+          setVendors([]);
+          setSponsors([]);
           setCurrentUser(null);
         }
       } catch (err) {
@@ -102,6 +108,7 @@ export default function App() {
 
   // Fetch Events and Vendors data from backend
   const fetchData = useCallback(async () => {
+    const generation = ++fetchGeneration.current;
     try {
       const [eventsRes, vendorsRes, sponsorsRes] = await Promise.all([
         fetch('/api/events'),
@@ -111,22 +118,25 @@ export default function App() {
 
       if (eventsRes.ok) {
         const eventsData = await eventsRes.json();
+        if (generation !== fetchGeneration.current) return;
         setEvents(Array.isArray(eventsData) ? eventsData : (eventsData.events || []));
       }
 
       if (vendorsRes.ok) {
         const vendorsData = await vendorsRes.json();
+        if (generation !== fetchGeneration.current) return;
         setVendors(Array.isArray(vendorsData) ? vendorsData : (vendorsData.vendors || []));
       }
 
       if (sponsorsRes && sponsorsRes.ok) {
         const sponsorsData = await sponsorsRes.json();
+        if (generation !== fetchGeneration.current) return;
         setSponsors(Array.isArray(sponsorsData) ? sponsorsData : (sponsorsData.sponsors || []));
       }
     } catch (err) {
       console.error('Error fetching event data:', err);
     } finally {
-      setLoading(false);
+      if (generation === fetchGeneration.current) setLoading(false);
     }
   }, [currentUser]);
 
@@ -161,6 +171,9 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    ++fetchGeneration.current;
+    setVendors([]);
+    setSponsors([]);
     setCurrentUser(null);
     try {
       localStorage.removeItem('event_ops_user');
@@ -209,7 +222,7 @@ export default function App() {
 
   // Filter registrations belonging to current user
   const userRegistrations = currentUser
-    ? vendors.filter((v) => v.userId === currentUser.id || v.phone === currentUser.phone)
+    ? vendors.filter((v) => v.userId === currentUser.id)
     : [];
 
   const isMobilePanel = currentTab === 'vendor' || currentTab === 'admin';

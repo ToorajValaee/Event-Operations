@@ -90,6 +90,7 @@ export const SponsorModal: React.FC<SponsorModalProps> = ({
           setUploadingLogo(false);
         }
       };
+      reader.onerror = () => { setUploadingLogo(false); setErrorMsg('خطا در خواندن فایل تصویر'); };
       reader.readAsDataURL(file);
     } catch {
       setUploadingLogo(false);

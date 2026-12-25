@@ -4,7 +4,7 @@ import { Request, Response, NextFunction } from 'express';
 // Secret key for JWT signing - fallback to stable secret if not defined in env
 const JWT_SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : crypto.randomBytes(48).toString('hex'));
 
-if (!JWT_SECRET) throw new Error('JWT_SECRET required in production');
+if (!JWT_SECRET || (process.env.NODE_ENV === 'production' && Buffer.byteLength(JWT_SECRET) < 32)) throw new Error('JWT_SECRET must be at least 32 bytes in production');
 export interface JwtPayload {
   id: string;
   phone: string;
@@ -101,7 +101,7 @@ export function verifyJwt(token: string): JwtPayload | null {
     const now = Math.floor(Date.now() / 1000);
 
     // Check expiration
-    if (payload.exp && payload.exp < now) {
+    if (!payload || !Number.isInteger(payload.exp) || payload.exp <= now || !Number.isInteger(payload.iat) || payload.iat > now || typeof payload.id !== 'string' || typeof payload.phone !== 'string' || !['admin','vendor','visitor'].includes(payload.role)) {
       return null;
     }
 

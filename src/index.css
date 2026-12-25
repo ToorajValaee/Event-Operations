@@ -12,8 +12,7 @@
 @font-face {
   font-family: 'Dana';
   src: url('/fonts/DanaFaNum-Thin.woff2') format('woff2'),
-       url('/fonts/DanaFaNum-Hairline.woff2') format('woff2'),
-       url('/fonts/Dana-Thin.woff2') format('woff2');
+       url('/fonts/DanaFaNum-Hairline.woff2') format('woff2');
   font-weight: 100;
   font-style: normal;
   font-display: swap;
@@ -22,8 +21,7 @@
 /* 200 - UltraLight */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-UltraLight.woff2') format('woff2'),
-       url('/fonts/Dana-UltraLight.woff2') format('woff2');
+  src: url('/fonts/DanaFaNum-UltraLight.woff2') format('woff2');
   font-weight: 200;
   font-style: normal;
   font-display: swap;
@@ -32,9 +30,7 @@
 /* 300 - Light */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-Light.woff2') format('woff2'),
-       url('/fonts/Dana-Light.woff2') format('woff2'),
-       url('/fonts/danafanum-light.woff2') format('woff2');
+  src: url('/fonts/DanaFaNum-Light.woff2') format('woff2');
   font-weight: 300;
   font-style: normal;
   font-display: swap;
@@ -43,16 +39,7 @@
 /* 400 - Regular */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-Regular.woff2') format('woff2'),
-       url('/fonts/danafanum-regular.woff2') format('woff2'),
-       url('/fonts/Dana-Regular.woff2') format('woff2'),
-       url('/fonts/dana-regular.woff2') format('woff2'),
-       url('/fonts/Dana.woff2') format('woff2'),
-       url('/fonts/dana.woff2') format('woff2'),
-       url('/fonts/DanaFaNum-Regular.woff') format('woff'),
-       url('/fonts/Dana-Regular.woff') format('woff'),
-       url('/fonts/DanaFaNum-Regular.ttf') format('truetype'),
-       url('/fonts/Dana-Regular.ttf') format('truetype');
+  src: url('/fonts/DanaFaNum-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -61,14 +48,7 @@
 /* 500 - Medium */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-Medium.woff2') format('woff2'),
-       url('/fonts/danafanum-medium.woff2') format('woff2'),
-       url('/fonts/Dana-Medium.woff2') format('woff2'),
-       url('/fonts/dana-medium.woff2') format('woff2'),
-       url('/fonts/DanaFaNum-Medium.woff') format('woff'),
-       url('/fonts/Dana-Medium.woff') format('woff'),
-       url('/fonts/DanaFaNum-Medium.ttf') format('truetype'),
-       url('/fonts/Dana-Medium.ttf') format('truetype');
+  src: url('/fonts/DanaFaNum-Medium.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
   font-display: swap;
@@ -77,11 +57,7 @@
 /* 600 - DemiBold */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-DemiBold.woff2') format('woff2'),
-       url('/fonts/danafanum-demibold.woff2') format('woff2'),
-       url('/fonts/Dana-DemiBold.woff2') format('woff2'),
-       url('/fonts/DanaFaNum-DemiBold.woff') format('woff'),
-       url('/fonts/DanaFaNum-DemiBold.ttf') format('truetype');
+  src: url('/fonts/DanaFaNum-DemiBold.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
   font-display: swap;
@@ -90,14 +66,7 @@
 /* 700 - Bold */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-Bold.woff2') format('woff2'),
-       url('/fonts/danafanum-bold.woff2') format('woff2'),
-       url('/fonts/Dana-Bold.woff2') format('woff2'),
-       url('/fonts/dana-bold.woff2') format('woff2'),
-       url('/fonts/DanaFaNum-Bold.woff') format('woff'),
-       url('/fonts/Dana-Bold.woff') format('woff'),
-       url('/fonts/DanaFaNum-Bold.ttf') format('truetype'),
-       url('/fonts/Dana-Bold.ttf') format('truetype');
+  src: url('/fonts/DanaFaNum-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
   font-display: swap;
@@ -106,9 +75,7 @@
 /* 800 - ExtraBold */
 @font-face {
   font-family: 'Dana';
-  src: url('/fonts/DanaFaNum-ExtraBold.woff2') format('woff2'),
-       url('/fonts/danafanum-extrabold.woff2') format('woff2'),
-       url('/fonts/Dana-ExtraBold.woff2') format('woff2');
+  src: url('/fonts/DanaFaNum-ExtraBold.woff2') format('woff2');
   font-weight: 800;
   font-style: normal;
   font-display: swap;
@@ -120,8 +87,7 @@
   src: url('/fonts/DanaFaNum-Black.woff2') format('woff2'),
        url('/fonts/DanaFaNum-Heavy.woff2') format('woff2'),
        url('/fonts/DanaFaNum-ExtraBlack.woff2') format('woff2'),
-       url('/fonts/DanaFaNum-fat.woff2') format('woff2'),
-       url('/fonts/Dana-Black.woff2') format('woff2');
+       url('/fonts/DanaFaNum-fat.woff2') format('woff2');
   font-weight: 900;
   font-style: normal;
   font-display: swap;

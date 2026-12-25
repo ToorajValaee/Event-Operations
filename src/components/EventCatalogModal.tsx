@@ -41,8 +41,6 @@ export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
         brandName: v.brandName,
         guildGroup: v.guildGroup,
         assignedBoothNumber: v.assignedBoothNumber,
-        phone: v.phone,
-        email: v.email,
         website: v.website,
         description: v.description,
         ratingAverage: v.ratingAverage,
@@ -177,12 +175,11 @@ export const EventCatalogModal: React.FC<EventCatalogModalProps> = ({
                   <div className="pt-2 border-t border-neutral-100 flex items-center justify-between text-[11px] text-neutral-500">
                     <div className="flex items-center gap-1 text-amber-500">
                       <Star className="w-3 h-3 fill-amber-400 text-amber-400 inline" />
-                      <span className="font-medium text-neutral-700">{toPersianDigits(vendor.ratingAverage || 5.0)} / ۵</span>
+                      <span className="font-medium text-neutral-700">{vendor.ratingCount > 0 ? toPersianDigits(vendor.ratingAverage) + ' / ۵' : 'بدون امتیاز'}</span>
                     </div>
 
                     <div className="space-x-1.5 space-x-reverse font-mono text-[10px]" dir="ltr">
-                      <span>{vendor.phone}</span>
-                      {vendor.website && <span>| {vendor.website}</span>}
+                      {vendor.website && <span>{vendor.website}</span>}
                     </div>
                   </div>
                 </div>

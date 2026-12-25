@@ -1,4 +1,4 @@
-import { apiFetch as fetch } from '../api';
+import { apiFetch as fetch, downloadDocument } from '../api';
 import React, { useState, useMemo, useEffect } from 'react';
 import { EventItem, VendorRegistration, User, BoothTypeOption, SponsorItem } from '../types';
 import { formatShamsiLong, toPersianDigits, toEnglishDigits } from '../utils/shamsi';
@@ -327,6 +327,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         setLoading(false);
       }
     };
+    reader.onerror = () => { setLoading(false); alert('خطا در خواندن فایل'); };
     reader.readAsDataURL(file);
   };
 
@@ -543,7 +544,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           status: newStatus,
-          assignedBoothNumber: assignBoothNumber.trim() || undefined,
+          assignedBoothNumber: assignBoothNumber.trim(),
           adminNotes: adminNotes.trim() || undefined,
         }),
       });
@@ -1255,11 +1256,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               const isRejected = sponsor.status === 'rejected';
 
               const tierLabels: Record<string, { label: string; color: string }> = {
-                diamond: { label: 'اسپانسر الماس', color: 'bg-cyan-50 text-cyan-800 border-cyan-200' },
+                platinum: { label: 'اسپانسر پلاتینیوم', color: 'bg-cyan-50 text-cyan-800 border-cyan-200' },
                 gold: { label: 'اسپانسر طلایی', color: 'bg-amber-50 text-amber-800 border-amber-200' },
                 silver: { label: 'اسپانسر نقره‌ای', color: 'bg-slate-100 text-slate-800 border-slate-300' },
                 bronze: { label: 'اسپانسر برنزی', color: 'bg-orange-50 text-orange-800 border-orange-200' },
-                standard: { label: 'حامی رسمی', color: 'bg-neutral-100 text-neutral-800 border-neutral-200' },
+                supporter: { label: 'حامی رسانه‌ای / معنوی', color: 'bg-neutral-100 text-neutral-800 border-neutral-200' },
               };
 
               const tierInfo = tierLabels[sponsor.tier || 'gold'] || tierLabels.gold;
@@ -1324,9 +1325,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           {event ? event.title : 'حامی عمومی کل سامانه'}
                         </span>
                       </div>
-                      {sponsor.proposedBudget && (
+                      {sponsor.budgetProposal && (
                         <span className="text-[11px] font-mono text-neutral-600 shrink-0 font-semibold">
-                          بودجه: {sponsor.proposedBudget}
+                          بودجه: {sponsor.budgetProposal}
                         </span>
                       )}
                     </div>
@@ -1772,15 +1773,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         className="flex items-center justify-between p-2.5 rounded-xl bg-neutral-50 border border-neutral-200"
                       >
                         <span className="font-mono text-neutral-800 truncate">{doc.name}</span>
-                        <a
-                          href={doc.url}
-                          target="_blank"
-                          rel="noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => downloadDocument(doc.url,doc.name)}
                           className="px-2.5 py-1 rounded-lg bg-white border border-neutral-200 text-neutral-700 hover:text-neutral-950 font-medium text-[11px] flex items-center gap-1 shadow-2xs"
                         >
                           <ExternalLink className="w-3 h-3" />
-                          <span>مشاهده فایل</span>
-                        </a>
+                          <span>دریافت فایل</span>
+                        </button>
                       </div>
                     ))}
                   </div>

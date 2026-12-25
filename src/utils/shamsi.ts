@@ -169,12 +169,14 @@ export function getEventStatus(shamsiStartDate: string, durationDays: number): '
     const jd = parseInt(parts[2], 10);
 
     const { gy, gm, gd } = jalaliToGregorian(jy, jm, jd);
-    const start = new Date(gy, gm - 1, gd, 0, 0, 0);
-    const end = new Date(start.getTime() + durationDays * 24 * 60 * 60 * 1000);
-    const now = new Date();
+    const start = Date.UTC(gy, gm - 1, gd);
+    const end = start + durationDays * 24 * 60 * 60 * 1000;
+    const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+    const get = (type:string) => Number(today.find(p=>p.type===type)?.value);
+    const now = Date.UTC(get('year'),get('month')-1,get('day'));
 
     if (now < start) return 'upcoming';
-    if (now >= start && now <= end) return 'ongoing';
+    if (now >= start && now < end) return 'ongoing';
     return 'past';
   } catch {
     return 'upcoming';
